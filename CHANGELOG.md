@@ -32,6 +32,9 @@ bug fixes bump the patch.
 
 ### Fixed
 
+- **Swapchain image barrier waits for the acquire.** Its source stage didn't match
+  the submit's wait stage, so the layout transition could run before the image was
+  acquired (`SYNC-HAZARD-WRITE-AFTER-READ`).
 - **Vertical scrolls lay content out at the viewport width.** A `wrap_row` in a
   `scroll` or `virtual_list` now wraps at the visible width, and one over-wide
   child no longer stretches its siblings past the right edge. Declared widths
