@@ -536,10 +536,13 @@ frame_end :: proc(r: ^Renderer) {
 	vk.BeginCommandBuffer(cb, &bi)
 
 	range := vk.ImageSubresourceRange{aspectMask = {.COLOR}, levelCount = 1, layerCount = 1}
+	// The source stage must match the submit's wait stage: the acquire
+	// semaphore only holds back COLOR_ATTACHMENT_OUTPUT, so from TOP_OF_PIPE
+	// the transition could start before the image is ours.
 	vk_image_barrier(cb, r.swap_images[img], range,
 		{}, {.COLOR_ATTACHMENT_WRITE},
 		.UNDEFINED, .COLOR_ATTACHMENT_OPTIMAL,
-		{.TOP_OF_PIPE}, {.COLOR_ATTACHMENT_OUTPUT})
+		{.COLOR_ATTACHMENT_OUTPUT}, {.COLOR_ATTACHMENT_OUTPUT})
 
 	attach := vk.RenderingAttachmentInfo{
 		sType = .RENDERING_ATTACHMENT_INFO,
