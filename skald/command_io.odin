@@ -350,6 +350,7 @@ Dialog_Pending :: struct {
 	done:      bool,
 	cancelled: bool,
 	path:      string,
+	allocator: runtime.Allocator, // the app's, so the handler can delete `path`
 }
 
 // Io_State collects every in-flight async op owned by `run`. Holding
@@ -502,6 +503,7 @@ process_async :: proc(
 			}
 		}
 
+		slot.pending.allocator = context.allocator
 		append(&io.dialogs, slot)
 
 		// `default_location` goes over to SDL as a cstring. If the app
@@ -573,7 +575,7 @@ on_file_dialog_chosen :: proc "c" (
 	if filelist == nil || filelist[0] == nil {
 		p.cancelled = true
 	} else {
-		cloned, _ := strings.clone(string(filelist[0]))
+		cloned, _ := strings.clone(string(filelist[0]), p.allocator)
 		p.path = cloned
 	}
 	p.done = true

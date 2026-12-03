@@ -23,7 +23,10 @@ import sdl3 "vendor:sdl3"
 //   2. Strings + slices in your payload (in) and your returned Msg (out)
 //      must be heap-allocated, NOT temp-arena. The worker has no Skald
 //      frame arena and the main-thread temp allocator gets reset under
-//      it. Use `strings.clone` for outputs.
+//      it. Use `strings.clone` for outputs. The worker's
+//      `context.allocator` is the app's (the one in effect at dispatch),
+//      so either side may free the other's memory; it must be
+//      thread-safe (the default heap and `mem.Tracking_Allocator` are).
 //   3. One call → one Msg out. Don't loop forever inside the worker.
 //   4. Errors are part of your Msg union (`Query_Failed{err}`). DON'T
 //      panic — an Odin assertion in a worker terminates the whole
@@ -86,6 +89,9 @@ Thread_Op :: struct($Msg: typeid) {
 	// data is `^Job` (a struct private to the polymorphic instance of
 	// `cmd_thread` that produced this op). Owned by the worker.
 	data:   rawptr,
+	// allocator is the dispatching thread's `context.allocator`; the worker
+	// runs with it, so memory crossing threads is freed by what made it.
+	allocator: runtime.Allocator,
 	// pool is filled in by `process_command` just before spawn — the
 	// op-creation site (`cmd_thread`) doesn't have access to the
 	// run-loop's pool, so the trampoline can't capture it directly.
@@ -213,6 +219,7 @@ cmd_thread :: proc($Msg: typeid,
 	job.op      = op
 	op.runner   = runner
 	op.data     = job
+	op.allocator = context.allocator
 	// op.pool stays nil here; process_command fills it before spawn.
 
 	return Command(Msg){
@@ -258,6 +265,7 @@ cmd_thread_simple :: proc($Msg: typeid,
 	job.op   = op
 	op.runner = runner
 	op.data   = job
+	op.allocator = context.allocator
 
 	return Command(Msg){
 		kind      = .Thread,
@@ -283,9 +291,11 @@ thread_op_spawn :: proc(op_raw: rawptr, pool: ^Thread_Pool($Msg)) {
 	// itself is responsible for freeing both Job AND Op when work
 	// completes — we keep Op alive past spawn precisely because the
 	// worker reads `pool` through `j.op.pool`.
+	ctx := runtime.default_context()
+	ctx.allocator = op.allocator
 	t := thread.create_and_start_with_data(
 		op.data, op.runner,
-		init_context = runtime.default_context(),
+		init_context = ctx,
 		self_cleanup = true,
 	)
 	if t == nil {

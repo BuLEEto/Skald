@@ -30,8 +30,18 @@ bug fixes bump the patch.
   unchanged. Fixes a select inside a short dialog opening then vanishing when
   its row had been pushed past the card edge.
 
+### Changed
+
+- **`cmd_thread` workers run with the app's `context.allocator`** (they used the
+  bare default heap). No change unless you set a custom allocator; if you do,
+  it must be thread-safe.
+
 ### Fixed
 
+- **`cmd_thread` workers and file dialogs use the app's allocator.** They ran on
+  the bare default heap, so an app under `mem.Tracking_Allocator` saw false
+  leaks for payloads freed on the worker, and a bad-free panic when it deleted
+  a worker's result or a picked path. The app allocator must be thread-safe.
 - **Swapchain image barrier waits for the acquire.** Its source stage didn't match
   the submit's wait stage, so the layout transition could run before the image was
   acquired (`SYNC-HAZARD-WRITE-AFTER-READ`).
