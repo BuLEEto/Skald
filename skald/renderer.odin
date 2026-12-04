@@ -92,11 +92,6 @@ Window_Target :: struct {
 
 	batch:            Batch,
 
-	// Per-frame writable GPU buffers. Live on the target (not on the
-	// shared Pipeline) so that two windows submitting in the same frame
-	// don't race on each other's writes. The vertex + index buffers
-	// grow on demand; fb_size travels as a push constant, so there's no
-	// per-target uniform buffer.
 	// Per-target command pool. cmd_buffers above are allocated from
 	// this pool; destroying the pool frees them. Keeping it per-target
 	// (rather than sharing one device-wide pool) means closing a
@@ -107,12 +102,10 @@ Window_Target :: struct {
 	// teardown.
 	cmd_pool:         vk.CommandPool,
 
-	vertex_buf:       vk.Buffer,
-	vertex_mem:       vk.DeviceMemory,
-	vertex_buf_bytes: vk.DeviceSize,
-	index_buf:        vk.Buffer,
-	index_mem:        vk.DeviceMemory,
-	index_buf_bytes:  vk.DeviceSize,
+	// One pair per frame in flight: the GPU may still be reading the
+	// other slot's buffers. This slot's fence was waited on in frame_begin.
+	vertex_bufs:      [FRAMES_IN_FLIGHT]Grow_Buffer,
+	index_bufs:       [FRAMES_IN_FLIGHT]Grow_Buffer,
 
 	// Descriptor set bound at frame_end for the "default" (atlas-only)
 	// ranges. Image draws still get their own per-image sets allocated
@@ -570,7 +563,9 @@ frame_end :: proc(r: ^Renderer) {
 	}
 	vk.CmdSetViewport(cb, 0, 1, &vp)
 
-	if len(r.batch.indices) > 0 {
+	// Nothing is drawn when a buffer failed to grow.
+	vbuf, ibuf, uploaded := target_batch_buffers(r.cur)
+	if uploaded && len(r.batch.indices) > 0 {
 		vk.CmdBindPipeline(cb, .GRAPHICS, r.pipeline.pipeline)
 
 		// Push this target's fb_size. The shader divides pixel coords
@@ -580,9 +575,8 @@ frame_end :: proc(r: ^Renderer) {
 		vk.CmdPushConstants(cb, r.pipeline.pipe_layout, {.VERTEX}, 0, size_of(Uniforms), &uni)
 
 		offset: vk.DeviceSize = 0
-		vbuf := r.vertex_buf
 		vk.CmdBindVertexBuffers(cb, 0, 1, &vbuf, &offset)
-		vk.CmdBindIndexBuffer(cb, r.index_buf, 0, .UINT32)
+		vk.CmdBindIndexBuffer(cb, ibuf, 0, .UINT32)
 
 		// Default descriptor set for ranges that don't carry an override
 		// (which is everything except per-image ranges). Ranges that
