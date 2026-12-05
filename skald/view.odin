@@ -4281,9 +4281,7 @@ _text_input_impl :: proc(
 	if password {
 		n := utf8.rune_count_in_string(new_value)
 		disp_text = strings.repeat("•", n, context.temp_allocator)
-		visual_lines = []Visual_Line{
-			Visual_Line{start = 0, end = len(disp_text), consume_space = false},
-		}
+		visual_lines = single_visual_line(len(disp_text))
 	}
 
 	// --- Scrollbar thumb drag (multiline only) ---
@@ -4818,9 +4816,7 @@ _text_input_impl :: proc(
 		out_text = strings.repeat("•", n, context.temp_allocator)
 		out_cursor = utf8.rune_count_in_string(new_value[:cursor]) * 3
 		out_anchor = utf8.rune_count_in_string(new_value[:anchor]) * 3
-		out_vls = []Visual_Line{
-			Visual_Line{start = 0, end = len(out_text), consume_space = false},
-		}
+		out_vls = single_visual_line(len(out_text))
 	}
 
 	// Copy marks into the frame arena (the caller's slice may be a stack
@@ -5471,6 +5467,16 @@ build_visual_lines_cached :: proc(
 	c.hash, c.text_len = h, len(text)
 	c.inner_w, c.fs, c.font, c.wrap = inner_w, fs, font, wrap
 	return fresh
+}
+
+// single_visual_line is the one-entry line table for unwrapped text, in the
+// frame arena: a `[]Visual_Line{...}` literal lives on the caller's stack and
+// would dangle once its view is returned.
+@(private)
+single_visual_line :: proc(end: int) -> []Visual_Line {
+	vl := make([]Visual_Line, 1, context.temp_allocator)
+	vl[0] = {start = 0, end = end}
+	return vl
 }
 
 // build_visual_lines materializes the visual-line table for a buffer.
@@ -7381,9 +7387,7 @@ _combobox_impl :: proc(
 		focused           = focused,
 		cursor_pos        = cursor,
 		selection_anchor  = cursor,
-		visual_lines      = []Visual_Line{
-			Visual_Line{start = 0, end = len(disp_text), consume_space = false},
-		},
+		visual_lines      = single_visual_line(len(disp_text)),
 		// Dropdown affordance — a `▾` in the right padding so the closed
 		// trigger reads as "pick from a list", not a free text field.
 		chevron           = true,
@@ -9433,9 +9437,7 @@ _color_picker_impl :: proc(
 		focused           = hex_focused,
 		cursor_pos        = len(hex_draft),
 		selection_anchor  = len(hex_draft),
-		visual_lines      = []Visual_Line{
-			Visual_Line{start = 0, end = len(hex_draft), consume_space = false},
-		},
+		visual_lines      = single_visual_line(len(hex_draft)),
 	}
 	footer := row(
 		col(
@@ -11147,9 +11149,7 @@ _number_input_impl :: proc(
 		focused           = focused,
 		cursor_pos        = cursor,
 		selection_anchor  = cursor,
-		visual_lines      = []Visual_Line{
-			Visual_Line{start = 0, end = len(disp_text), consume_space = false},
-		},
+		visual_lines      = single_visual_line(len(disp_text)),
 	}
 
 	if non_interactive {

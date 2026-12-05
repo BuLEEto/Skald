@@ -405,9 +405,7 @@ _emoji_picker_impl :: proc(
 	search_id := widget_make_sub_id(id, 1)
 	search_query := query
 	search_cursor := clamp(st.cursor_pos, 0, len(search_query))
-	q_vline := []Visual_Line{
-		Visual_Line{start = 0, end = len(search_query), consume_space = false},
-	}
+	q_vline := single_visual_line(len(search_query))
 	search_view := View(View_Text_Input{
 		id                = search_id,
 		text              = search_query,

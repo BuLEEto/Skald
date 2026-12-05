@@ -40,6 +40,10 @@ bug fixes bump the patch.
 
 - **`cmd_thread` workers and file dialogs use the app's allocator.** They ran on
   the bare default heap, so an app under `mem.Tracking_Allocator` saw false
+- **Single-line text fields no longer point at stack memory.** Password fields,
+  `select`, `number_input`, the colour picker's hex field and the palette and
+  emoji search boxes built their line table as a stack literal that outlived
+  its procedure. Also clears the Odin dev-2026-11+ "unsafe to return" warnings.
   leaks for payloads freed on the worker, and a bad-free panic when it deleted
   a worker's result or a picked path. The app allocator must be thread-safe.
 - **Swapchain image barrier waits for the acquire.** Its source stage didn't match

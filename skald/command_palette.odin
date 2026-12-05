@@ -322,9 +322,7 @@ command_palette :: proc(
 
 	// Query field. Single-line View_Text_Input, no caller-facing on_change
 	// (we wrote the draft into state inline).
-	q_vline := []Visual_Line{
-		Visual_Line{start = 0, end = len(draft), consume_space = false},
-	}
+	q_vline := single_visual_line(len(draft))
 	query_field := View_Text_Input{
 		id                = id,              // reuse the palette's own id
 		text              = draft,
