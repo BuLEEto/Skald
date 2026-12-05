@@ -10937,6 +10937,9 @@ segmented_payload :: proc(
 // `id` ties the field (and its draft) to a stable widget slot; the
 // stepper button ids are derived from it so they survive view reshuffles.
 //
+// `steppers = false` hides the − / + buttons and gives the field the full
+// `width`; typing still works.
+//
 // `disabled` mutes the text color, drops the stepper buttons, and
 // ignores focus + keyboard edits — the field still shows the canonical
 // value but can't be changed. Use for display-only numbers in a form
@@ -10957,6 +10960,7 @@ _number_input_impl :: proc(
 	width:       f32       = 140,
 	disabled:    bool      = false,
 	max_chars:   int       = 0,
+	steppers:    bool      = true,
 ) -> (view: View, parsed: f64, changed: bool) {
 	parsed = value
 	th := ctx.theme
@@ -10989,6 +10993,7 @@ _number_input_impl :: proc(
 	gap:   f32 = th.spacing.xs
 	disp_w := width - 2*btn_w - 2*gap
 	if disp_w < 40 { disp_w = 40 }
+	if !steppers   { disp_w = width }
 
 	// Mouse: a press inside the display tile focuses the field; a press
 	// outside blurs it. `last_rect` is the display box's rect from the
@@ -11152,7 +11157,7 @@ _number_input_impl :: proc(
 		visual_lines      = single_visual_line(len(disp_text)),
 	}
 
-	if non_interactive {
+	if non_interactive || !steppers {
 		view = field
 		return
 	}
@@ -11180,6 +11185,7 @@ number_input_simple :: proc(
 	width:       f32       = 140,
 	disabled:    bool      = false,
 	max_chars:   int       = 0,
+	steppers:    bool      = true,
 ) -> View {
 	dec := value - step
 	if dec < min_value { dec = min_value }
@@ -11189,7 +11195,7 @@ number_input_simple :: proc(
 		ctx, value, on_change(dec), on_change(inc),
 		id = id, step = step, min_value = min_value, max_value = max_value,
 		decimals = decimals, width = width,
-		disabled = disabled, max_chars = max_chars,
+		disabled = disabled, max_chars = max_chars, steppers = steppers,
 	)
 	if changed { send(ctx, on_change(parsed)) }
 	return view
@@ -11208,6 +11214,7 @@ number_input_payload :: proc(
 	width:       f32       = 140,
 	disabled:    bool      = false,
 	max_chars:   int       = 0,
+	steppers:    bool      = true,
 ) -> View {
 	dec := value - step
 	if dec < min_value { dec = min_value }
@@ -11217,7 +11224,7 @@ number_input_payload :: proc(
 		ctx, value, on_change(payload, dec), on_change(payload, inc),
 		id = id, step = step, min_value = min_value, max_value = max_value,
 		decimals = decimals, width = width,
-		disabled = disabled, max_chars = max_chars,
+		disabled = disabled, max_chars = max_chars, steppers = steppers,
 	)
 	if changed { send(ctx, on_change(payload, parsed)) }
 	return view

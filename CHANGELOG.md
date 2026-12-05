@@ -8,6 +8,8 @@ bug fixes bump the patch.
 
 ### Added
 
+- **`number_input(..., steppers = false)`** hides the − / + buttons and gives
+  the field the full width, for compact layouts. Typing still works.
 - **Rotated text in custom drawing.** `draw_text(..., angle = a)` turns text
   about its baseline origin, for chart axis labels and the like (`-math.PI / 2`
   reads bottom-to-top). Off right angles the glyphs rasterize at 2× so turned
@@ -38,12 +40,12 @@ bug fixes bump the patch.
 
 ### Fixed
 
-- **`cmd_thread` workers and file dialogs use the app's allocator.** They ran on
-  the bare default heap, so an app under `mem.Tracking_Allocator` saw false
 - **Single-line text fields no longer point at stack memory.** Password fields,
   `select`, `number_input`, the colour picker's hex field and the palette and
   emoji search boxes built their line table as a stack literal that outlived
   its procedure. Also clears the Odin dev-2026-11+ "unsafe to return" warnings.
+- **`cmd_thread` workers and file dialogs use the app's allocator.** They ran on
+  the bare default heap, so an app under `mem.Tracking_Allocator` saw false
   leaks for payloads freed on the worker, and a bad-free panic when it deleted
   a worker's result or a picked path. The app allocator must be thread-safe.
 - **Swapchain image barrier waits for the acquire.** Its source stage didn't match

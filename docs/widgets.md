@@ -905,12 +905,13 @@ optimistic message rendering: clear on the resulting send-Msg).
 ```odin
 number_input(ctx, value: f64, on_change: proc(new: f64) -> Msg,
              step = 1, min_value = min(f64), max_value = max(f64),
-             decimals = 0, width = 140)
+             decimals = 0, width = 140, steppers = true)
 ```
 
 Typeable numeric field with `+` / `−` stepper buttons on the side.
 `decimals` controls the display precision. Out-of-range values are
-clamped on commit.
+clamped on commit. `steppers = false` hides the buttons and gives the
+field the full `width`.
 
 **Example: `examples/22_form_extras`.**
 

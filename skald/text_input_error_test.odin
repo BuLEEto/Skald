@@ -100,3 +100,28 @@ wrap_width_change_requests_frame :: proc(t: ^testing.T) {
 	widget_record_rect(r, id, {0, 0, 860, 32})
 	testing.expect_value(t, ws.next_frame_deadline_ns, i64(1))
 }
+
+// number_input(steppers = false) is the bare field at the full width; the
+// default keeps the − / + buttons around a narrower field.
+@(test)
+number_input_steppers_flag :: proc(t: ^testing.T) {
+	ws: Widget_Store
+	widget_store_init(&ws)
+	defer widget_store_destroy(&ws)
+	th := theme_dark()
+	lb := labels_en()
+	input: Input
+	msgs: [dynamic]TI_Msg
+	defer delete(msgs)
+	widget_store_begin_frame(&ws, input)
+	ctx := Ctx(TI_Msg){theme = &th, labels = &lb, widgets = &ws, input = &input, msgs = &msgs}
+	on_change :: proc(v: f64) -> TI_Msg { return TI_Msg(v) }
+
+	bare, is_field := number_input(&ctx, 3, on_change, id = hash_id("n-bare"), width = 140, steppers = false).(View_Text_Input)
+	testing.expect(t, is_field, "steppers = false returns the field alone")
+	testing.expect_value(t, bare.width, f32(140))
+
+	row, is_row := number_input(&ctx, 3, on_change, id = hash_id("n-step"), width = 140).(View_Stack)
+	testing.expect(t, is_row, "default keeps the stepper row")
+	testing.expect_value(t, len(row.children), 5)
+}
