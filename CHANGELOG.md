@@ -6,6 +6,8 @@ bug fixes bump the patch.
 
 ## Unreleased
 
+## 1.0.0-rc17 — 2026-12-07
+
 ### Added
 
 - **`number_input(..., steppers = false)`** hides the − / + buttons and gives
