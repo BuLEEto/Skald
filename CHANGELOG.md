@@ -6,6 +6,12 @@ bug fixes bump the patch.
 
 ## Unreleased
 
+### Fixed
+
+- **Per-frame vertex and index buffers.** A window had one pair for two frames in
+  flight, so a frame could overwrite, or free while growing, buffers the GPU was
+  still reading (`VUID-vkDestroyBuffer-buffer-00922`).
+
 ## 1.0.0-rc17 — 2026-12-07
 
 ### Added

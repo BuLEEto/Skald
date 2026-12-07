@@ -44,8 +44,8 @@ FRAG_SPV_BYTES :: #load("shaders/ui.frag.spv")
 // VkPipeline + pipeline layout, the texture sampler, and the descriptor
 // pool that per-target + per-image descriptor sets are allocated from.
 //
-// Per-window writable state — the vertex buffer, index buffer, uniform
-// buffer, and the atlas-bound descriptor set — lives on `Window_Target`
+// Per-window writable state — the per-frame vertex and index buffers
+// and the atlas-bound descriptor set — lives on `Window_Target`
 // so two windows submitting in the same frame don't race on shared
 // writes. See `target_vk_init` / `target_vk_destroy` / `target_upload_batch`.
 Pipeline :: struct {
@@ -85,7 +85,7 @@ pipeline_destroy :: proc(p: ^Pipeline, r: ^Renderer) {
 }
 
 // target_upload_batch writes the frame's vertices + indices into the
-// target's HOST_VISIBLE buffers, growing them (next pow2) if the
+// current slot's HOST_VISIBLE buffers, growing them (next pow2) if the
 // existing allocations aren't big enough. Called once per target per
 // frame from frame_end. No-op on an empty batch. Per-target ownership
 // means two windows submitting in the same frame never race on
@@ -96,33 +96,51 @@ target_upload_batch :: proc(r: ^Renderer, t: ^Window_Target, b: ^Batch) {
 	vbytes := vk.DeviceSize(len(b.vertices) * size_of(Vertex))
 	ibytes := vk.DeviceSize(len(b.indices)  * size_of(u32))
 
-	if vbytes > t.vertex_buf_bytes {
-		if t.vertex_buf != 0 { vk.DestroyBuffer(r.device, t.vertex_buf, nil) }
-		if t.vertex_mem != 0 { vk.FreeMemory   (r.device, t.vertex_mem, nil) }
-		t.vertex_buf_bytes = vk.DeviceSize(next_pow2_u64(u64(vbytes)))
-		t.vertex_buf, t.vertex_mem = vk_make_buffer(
-			r, t.vertex_buf_bytes, {.VERTEX_BUFFER},
-			{.HOST_VISIBLE, .HOST_COHERENT},
-		)
-	}
-	if ibytes > t.index_buf_bytes {
-		if t.index_buf != 0 { vk.DestroyBuffer(r.device, t.index_buf, nil) }
-		if t.index_mem != 0 { vk.FreeMemory   (r.device, t.index_mem, nil) }
-		t.index_buf_bytes = vk.DeviceSize(next_pow2_u64(u64(ibytes)))
-		t.index_buf, t.index_mem = vk_make_buffer(
-			r, t.index_buf_bytes, {.INDEX_BUFFER},
-			{.HOST_VISIBLE, .HOST_COHERENT},
-		)
-	}
+	slot := t.cur_slot
+	grow_buffer_write(r, &t.vertex_bufs[slot], raw_data(b.vertices), vbytes, {.VERTEX_BUFFER})
+	grow_buffer_write(r, &t.index_bufs[slot],  raw_data(b.indices),  ibytes, {.INDEX_BUFFER})
+}
 
+// target_batch_buffers returns the buffers of the frame being recorded: the
+// ones target_upload_batch wrote. ok is false while either is missing.
+@(private)
+target_batch_buffers :: proc(t: ^Window_Target) -> (vbuf, ibuf: vk.Buffer, ok: bool) {
+	vbuf = t.vertex_bufs[t.cur_slot].buf
+	ibuf = t.index_bufs[t.cur_slot].buf
+	return vbuf, ibuf, vbuf != 0 && ibuf != 0
+}
+
+// Grow_Buffer is a host-visible GPU buffer that is replaced by a larger one
+// when a write doesn't fit.
+@(private)
+Grow_Buffer :: struct {
+	buf:   vk.Buffer,
+	mem:   vk.DeviceMemory,
+	bytes: vk.DeviceSize,
+}
+
+// grow_buffer_write copies `size` bytes into `g`. The caller must know the
+// GPU is done with the buffer: it may be written to or freed here.
+@(private)
+grow_buffer_write :: proc(r: ^Renderer, g: ^Grow_Buffer, data: rawptr, size: vk.DeviceSize, usage: vk.BufferUsageFlags) {
+	if size > g.bytes {
+		grow_buffer_destroy(r, g)
+		bytes := vk.DeviceSize(next_pow2_u64(u64(size)))
+		g.buf, g.mem = vk_make_buffer(r, bytes, usage, {.HOST_VISIBLE, .HOST_COHERENT})
+		if g.buf == 0 { return } // already reported
+		g.bytes = bytes
+	}
 	ptr: rawptr
-	vk.MapMemory(r.device, t.vertex_mem, 0, vbytes, {}, &ptr)
-	vk_copy_bytes(ptr, raw_data(b.vertices), int(vbytes))
-	vk.UnmapMemory(r.device, t.vertex_mem)
+	vk.MapMemory(r.device, g.mem, 0, size, {}, &ptr)
+	vk_copy_bytes(ptr, data, int(size))
+	vk.UnmapMemory(r.device, g.mem)
+}
 
-	vk.MapMemory(r.device, t.index_mem, 0, ibytes, {}, &ptr)
-	vk_copy_bytes(ptr, raw_data(b.indices), int(ibytes))
-	vk.UnmapMemory(r.device, t.index_mem)
+@(private)
+grow_buffer_destroy :: proc(r: ^Renderer, g: ^Grow_Buffer) {
+	if g.buf != 0 { vk.DestroyBuffer(r.device, g.buf, nil) }
+	if g.mem != 0 { vk.FreeMemory   (r.device, g.mem, nil) }
+	g^ = {}
 }
 
 // target_vk_init allocates the per-window descriptor set that binds
@@ -154,12 +172,8 @@ target_vk_init :: proc(r: ^Renderer, t: ^Window_Target, p: ^Pipeline, text: ^Tex
 target_vk_destroy :: proc(r: ^Renderer, t: ^Window_Target, p: ^Pipeline) {
 	d := r.device
 
-	if t.vertex_buf != 0 { vk.DestroyBuffer(d, t.vertex_buf, nil); t.vertex_buf = 0 }
-	if t.vertex_mem != 0 { vk.FreeMemory   (d, t.vertex_mem, nil); t.vertex_mem = 0 }
-	t.vertex_buf_bytes = 0
-	if t.index_buf  != 0 { vk.DestroyBuffer(d, t.index_buf,  nil); t.index_buf  = 0 }
-	if t.index_mem  != 0 { vk.FreeMemory   (d, t.index_mem,  nil); t.index_mem  = 0 }
-	t.index_buf_bytes = 0
+	for &g in t.vertex_bufs { grow_buffer_destroy(r, &g) }
+	for &g in t.index_bufs  { grow_buffer_destroy(r, &g) }
 
 	if t.dset != 0 {
 		vk.FreeDescriptorSets(d, p.dset_pool, 1, &t.dset)
