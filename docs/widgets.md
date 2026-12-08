@@ -1454,11 +1454,13 @@ sections without full card borders.
 ```odin
 collapsible(ctx, title: string, open: bool,
             on_toggle: proc(new_open: bool) -> Msg,
-            content: View)
+            content: View, header_bg = {}, header_fg = {})
 ```
 
 Disclosure triangle + content panel. You own the open/closed bool;
-the widget fires `on_toggle` when clicked.
+the widget fires `on_toggle` when clicked. `header_bg` gives the header
+a coloured band (hover and focus show as shades of it) and `header_fg`
+colours its title and chevron; both default to the theme's look.
 
 **Example: `examples/25_collapsible`.**
 

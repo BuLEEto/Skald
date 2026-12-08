@@ -6,6 +6,12 @@ bug fixes bump the patch.
 
 ## Unreleased
 
+### Added
+
+- **`collapsible(..., header_bg, header_fg)`.** A background band for the header
+  and a colour for its title and chevron. Hover and focus show as shades of the
+  band. Defaults are unchanged.
+
 ### Fixed
 
 - **Per-frame vertex and index buffers.** A window had one pair for two frames in

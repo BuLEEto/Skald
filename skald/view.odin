@@ -3176,6 +3176,9 @@ alert :: proc(
 // inside a surface card (`list_frame`, panel col, etc.) without
 // double-stacking chrome. Hover lightens the header fg to signal
 // interactivity; focus adds a 2-px accent ring around the whole header.
+//
+// `header_bg` gives the header a band of its own colour (hover and focus then
+// show as shades of it); `header_fg` colours its title and chevron.
 collapsible :: proc(
 	ctx:       ^Ctx($Msg),
 	title:     string,
@@ -3185,6 +3188,8 @@ collapsible :: proc(
 	id:        Widget_ID = 0,
 	padding:   f32       = -1,
 	font_size: f32       = 0,
+	header_bg: Color     = {},
+	header_fg: Color     = {},
 ) -> View {
 	th := ctx.theme
 
@@ -3220,23 +3225,27 @@ collapsible :: proc(
 	// own, so hover/focus cues are painted via the header col's bg.
 	// Selection tint is reused for the focus ring so the collapsible
 	// matches the rest of the framework's focus language.
+	title_c, chevron_c := th.color.fg, th.color.fg_muted
+	if header_fg[3] > 0 { title_c, chevron_c = header_fg, header_fg }
 	header_row := row(
-		text(chevron, th.color.fg_muted, fs),
+		text(chevron, chevron_c, fs),
 		spacer(th.spacing.sm),
-		text(title, th.color.fg, fs),
+		text(title, title_c, fs),
 		flex(1, spacer(0)),
 		cross_align = .Center,
 	)
 
-	header_bg: Color = {}
+	// A custom band keeps its colour: hover and focus are shades of it.
+	band := header_bg
+	custom := header_bg[3] > 0
 	switch {
-	case focused: header_bg = th.color.selection
-	case hovered: header_bg = track_color_for(th^)
+	case focused: band = color_tint(header_bg, 0.16) if custom else th.color.selection
+	case hovered: band = color_tint(header_bg, 0.08) if custom else track_color_for(th^)
 	}
 	header := col(
 		header_row,
 		padding     = pad,
-		bg          = header_bg,
+		bg          = band,
 		radius      = th.radius.sm,
 		cross_align = .Stretch,
 	)

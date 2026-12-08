@@ -125,3 +125,33 @@ number_input_steppers_flag :: proc(t: ^testing.T) {
 	testing.expect(t, is_row, "default keeps the stepper row")
 	testing.expect_value(t, len(row.children), 5)
 }
+
+// collapsible(header_bg, header_fg): the band and title take the given
+// colours; by default the header has no band and the theme's text colour.
+@(test)
+collapsible_header_colours :: proc(t: ^testing.T) {
+	ws: Widget_Store
+	widget_store_init(&ws)
+	defer widget_store_destroy(&ws)
+	th := theme_dark()
+	lb := labels_en()
+	input: Input
+	msgs: [dynamic]TI_Msg
+	defer delete(msgs)
+	widget_store_begin_frame(&ws, input)
+	ctx := Ctx(TI_Msg){theme = &th, labels = &lb, widgets = &ws, input = &input, msgs = &msgs}
+	on_toggle :: proc(v: bool) -> TI_Msg { return 0 }
+	header :: proc(v: View) -> (band: Color, title: Color) {
+		h := v.(View_Zone).child.(View_Stack)
+		return h.bg, h.children[0].(View_Stack).children[2].(View_Text).color
+	}
+	BAND, INK :: Color{0.1, 0.3, 0.8, 1}, Color{1, 1, 1, 1}
+
+	band, title := header(collapsible(&ctx, "T", false, on_toggle, spacer(0), id = hash_id("c-plain")))
+	testing.expect_value(t, band, Color{})
+	testing.expect_value(t, title, th.color.fg)
+
+	band, title = header(collapsible(&ctx, "T", false, on_toggle, spacer(0), id = hash_id("c-band"), header_bg = BAND, header_fg = INK))
+	testing.expect_value(t, band, BAND)
+	testing.expect_value(t, title, INK)
+}
