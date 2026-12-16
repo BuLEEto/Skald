@@ -96,12 +96,15 @@ script_uses_reph :: proc(script: parse.Tag) -> bool {
 }
 
 // indic_shape applies the per-syllable Indic reordering + feature
-// pipeline. Operates on the gids / clusters / runes buffers in
-// place — same shape as the Arabic per-position pass.
+// pipeline. Operates on the gids / clusters / ignorable / runes buffers
+// in place — same shape as the Arabic per-position pass. The three
+// glyph-parallel arrays stay in step: reordering moves all of them, and
+// a feature that joins glyphs removes the joined entries from each.
 indic_shape :: proc(
 	gsub: ^parse.Gsub,
 	gids: ^[dynamic]parse.Glyph_ID,
 	clusters: ^[dynamic]u32,
+	ignorable: ^[dynamic]bool,
 	runes: []rune,
 	script, language: parse.Tag,
 ) {
@@ -133,8 +136,8 @@ indic_shape :: proc(
 	// in place; the runes and clusters arrays follow.
 	uses_reph := script_uses_reph(script)
 	for &syl in syllables {
-		if uses_reph { reorder_reph(gids, clusters, runes, &syl) }
-		reorder_pre_base_matra(gids, clusters, runes, &syl)
+		if uses_reph { reorder_reph(gids, clusters, ignorable, runes, &syl) }
+		reorder_pre_base_matra(gids, clusters, ignorable, runes, &syl)
 	}
 
 	// Step 3: apply Indic basic-shaping features in spec order. Each
@@ -165,17 +168,36 @@ indic_shape :: proc(
 		parse.tag("psts"),
 		parse.tag("haln"),
 	}
+	// Each join removes glyphs from the middle of the buffer; replay the
+	// same removals on clusters + ignorable so every later glyph keeps
+	// naming its own text position (truncating the tails would shift them).
+	removed := make([dynamic]int, 0, 8, context.temp_allocator)
 	for ft in indic_features {
 		before := len(gids)
-		parse.gsub_apply_feature(gsub, gids, script_v2, language, ft)
+		clear(&removed)
+		parse.gsub_apply_feature(gsub, gids, script_v2, language, ft, &removed)
+		replay_removals(removed[:], clusters, ignorable)
 		// If the v2 script didn't fire (font's only v1), retry with
 		// the v1 tag so older fonts still benefit.
 		if len(gids) == before && script_v2 != script {
-			parse.gsub_apply_feature(gsub, gids, script, language, ft)
+			clear(&removed)
+			parse.gsub_apply_feature(gsub, gids, script, language, ft, &removed)
+			replay_removals(removed[:], clusters, ignorable)
 		}
-		after := len(gids)
-		if before != after { resize(clusters, after) }
 	}
+}
+
+// merge_clusters gives glyphs [lo, hi] the lowest cluster among them. A
+// reorder moves a glyph across its neighbours, so without this the
+// clusters would run backwards along the line; sharing the lowest keeps
+// them non-decreasing, which is what callers mapping glyphs back to text
+// (carets, selections) rely on. HarfBuzz merges the same range.
+@(private)
+merge_clusters :: proc(clusters: ^[dynamic]u32, lo, hi: int) {
+	if lo < 0 || hi >= len(clusters) || lo >= hi { return }
+	lowest := clusters[lo]
+	for k in lo + 1..=hi { lowest = min(lowest, clusters[k]) }
+	for k in lo..=hi { clusters[k] = lowest }
 }
 
 // indic_v2_tag maps OpenType v1 Indic script tags to their v2
@@ -256,7 +278,12 @@ find_syllable_end :: proc(runes: []rune, lo: int) -> int {
 			if seen_consonant {
 				return i
 			}
-			// Pre-syllable junk — just walk past it.
+			// A non-Indic character (space, Latin, punctuation) is a
+			// syllable of its own. Folding it into the next syllable
+			// would make that syllable start here, and a pre-base matra
+			// would then be reordered in front of it ("कि कि" drew the
+			// second ि before the space).
+			if i == lo { return i + 1 }
 		case:
 			prev_halant = false
 		} // #partial switch cl
@@ -390,7 +417,7 @@ is_ra_for_reph :: proc(r: rune) -> bool {
 // where it sits, so the move is mostly bookkeeping for downstream
 // features that key off "everything between base and reph".
 @(private)
-reorder_reph :: proc(gids: ^[dynamic]parse.Glyph_ID, clusters: ^[dynamic]u32, runes: []rune, syl: ^Indic_Syllable) {
+reorder_reph :: proc(gids: ^[dynamic]parse.Glyph_ID, clusters: ^[dynamic]u32, ignorable: ^[dynamic]bool, runes: []rune, syl: ^Indic_Syllable) {
 	if !syl.has_reph || syl.base_idx < 0 { return }
 	// Reph is at [lo, lo+1] (the RA and the Halant). Move to
 	// [base_idx, base_idx+1] (just after the base, before any matras).
@@ -403,17 +430,23 @@ reorder_reph :: proc(gids: ^[dynamic]parse.Glyph_ID, clusters: ^[dynamic]u32, ru
 	hal_g := gids[lo + 1]
 	ra_c  := clusters[lo]
 	hal_c := clusters[lo + 1]
+	has_ign := base < len(ignorable)
+	ra_i, hal_i: bool
+	if has_ign { ra_i, hal_i = ignorable[lo], ignorable[lo + 1] }
 
 	// Shift [lo+2, base+1) left by 2 to fill the gap.
 	for k in lo + 2..=base {
 		gids[k - 2]     = gids[k]
 		clusters[k - 2] = clusters[k]
+		if has_ign { ignorable[k - 2] = ignorable[k] }
 	}
 	// Place the moved reph immediately after the (now shifted) base.
 	gids[base - 1]     = ra_g
 	gids[base]         = hal_g
 	clusters[base - 1] = ra_c
 	clusters[base]     = hal_c
+	if has_ign { ignorable[base - 1], ignorable[base] = ra_i, hal_i }
+	merge_clusters(clusters, lo, base)
 
 	// Update base_idx — it moved left by 2 inside the syllable.
 	syl.base_idx = base - 2
@@ -432,7 +465,7 @@ reorder_reph :: proc(gids: ^[dynamic]parse.Glyph_ID, clusters: ^[dynamic]u32, ru
 //
 // Both cases shift the matra to immediately before the base consonant.
 @(private)
-reorder_pre_base_matra :: proc(gids: ^[dynamic]parse.Glyph_ID, clusters: ^[dynamic]u32, runes: []rune, syl: ^Indic_Syllable) {
+reorder_pre_base_matra :: proc(gids: ^[dynamic]parse.Glyph_ID, clusters: ^[dynamic]u32, ignorable: ^[dynamic]bool, runes: []rune, syl: ^Indic_Syllable) {
 	if syl.base_idx < 0 { return }
 	// Pre-base matras move to the START of the cluster (position
 	// `lo`), not just before the base consonant. For a single-
@@ -445,12 +478,17 @@ reorder_pre_base_matra :: proc(gids: ^[dynamic]parse.Glyph_ID, clusters: ^[dynam
 		if !is_pre_base_position(ipc_class(runes[j])) { continue }
 		matra_g := gids[j]
 		matra_c := clusters[j]
+		has_ign := j < len(ignorable)
+		matra_i := has_ign && ignorable[j]
 		for k := j; k > lo; k -= 1 {
 			gids[k]     = gids[k - 1]
 			clusters[k] = clusters[k - 1]
+			if has_ign { ignorable[k] = ignorable[k - 1] }
 		}
 		gids[lo]     = matra_g
 		clusters[lo] = matra_c
+		if has_ign { ignorable[lo] = matra_i }
+		merge_clusters(clusters, syl.lo, j)
 		// The base just shifted right by one; reflect that so other
 		// passes still see the right index. The matra's new position
 		// is `lo`; everything after slides right.

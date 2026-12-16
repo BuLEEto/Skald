@@ -29,12 +29,15 @@ Atlas_Slot   :: raster.Atlas_Slot
 Atlas_Format :: raster.Atlas_Format
 Atlas_Dirty  :: raster.Atlas_Dirty
 Atlas_Error  :: raster.Atlas_Error
+Atlas_Dirty_Snapshot :: raster.Atlas_Dirty_Snapshot
 
 atlas_make        :: raster.atlas_make
 atlas_destroy     :: raster.atlas_destroy
 atlas_pack_alpha  :: raster.atlas_pack_alpha
 atlas_pack_rgba   :: raster.atlas_pack_rgba
 atlas_flush_dirty :: raster.atlas_flush_dirty
+atlas_dirty_snapshot :: raster.atlas_dirty_snapshot
+atlas_dirty_ack      :: raster.atlas_dirty_ack
 
 // ---- UAX #29 segmentation iterators (re-exported from itemize) -------
 //
@@ -251,8 +254,11 @@ Feature_Setting :: shape.Feature_Setting
 
 // feature builds a Feature_Setting from a 4-character tag name. `on`
 // chooses the value: 1 (on) or 0 (off). A tag the shaper doesn't apply
-// is a silent no-op, exactly as in HarfBuzz.
-feature :: proc(name: string, on := true) -> Feature_Setting {
+// is a silent no-op, exactly as in HarfBuzz — and so is a mistyped or
+// non-4-character name (it yields Tag(0), which shapes nothing), so check
+// the spelling. Contextless, so it can be used at global scope (e.g. a
+// package-level feature list).
+feature :: proc "contextless" (name: string, on := true) -> Feature_Setting {
 	return Feature_Setting{tag = parse.tag(name), value = on ? 1 : 0}
 }
 

@@ -14,6 +14,13 @@ bug fixes bump the patch.
 
 ### Fixed
 
+- **Refreshed the vendored `runa` to 1.6.0.** Indic text (Devanagari, Bengali,
+  Tamil and the rest): glyphs keep their text positions after conjuncts and
+  reorders, a left-side vowel sign no longer draws before the preceding space,
+  and a joiner inside a conjunct no longer drops the next letter. These showed
+  when one font covered both the Indic text and the spaces. Also brings COLRv1
+  transform paints and atlas dirty snapshots (not yet used by Skald). Vendored
+  byte-identical to upstream, no local patches.
 - **The caret and hard line breaks respect whole characters.** A click or
   Up/Down could put the caret inside an emoji sequence (❤️, a skin-toned emoji,
   a flag, a ZWJ family) or between a letter and its combining accent, and a long
