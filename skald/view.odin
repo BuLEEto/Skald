@@ -5524,25 +5524,24 @@ build_visual_lines :: proc(
 			adv := text_line_advances(r, text[i:le], fs, font)
 			pos := i
 			for pos < le {
-				// Walk one rune at a time, remembering the last space we
-				// saw, and emit a break when the prefix exceeds inner_w.
+				// Walk one character (grapheme cluster) at a time, remembering
+				// the last space we saw, and emit a break when the prefix
+				// exceeds inner_w.
 				last_space := -1
 				j := pos
+				before_j := pos // start of the character before `j`
 				fits_all := true
 				base := adv[pos - i]
 				for j < le {
-					// Advance one rune.
-					_, rune_bytes := utf8.decode_rune_in_string(text[j:])
-					if rune_bytes <= 0 { rune_bytes = 1 }
-					next := j + rune_bytes
-					if next > le { next = le }
+					// Advance one character, never splitting a cluster.
+					next := j + max(grapheme_step(text[:le], j), 1)
 					w := adv[next - i] - base
 					if w > inner_w && next > pos + 1 {
 						fits_all = false
 						break
 					}
 					if text[j] == ' ' { last_space = j }
-					j = next
+					before_j, j = j, next
 				}
 				if fits_all {
 					append(&out, Visual_Line{start = pos, end = le})
@@ -5558,15 +5557,11 @@ build_visual_lines :: proc(
 					})
 					pos = last_space + 1
 				} else {
-					// Hard break: walk back one rune from `j` so the
-					// current line doesn't overflow. If j == pos + 1
-					// already (single-rune overflow), keep the rune —
-					// we can't emit an empty line.
+					// Hard break: step back one character from `j` so the
+					// current line doesn't overflow. If that would leave
+					// the line empty, keep the character.
 					cut := j
-					if cut > pos + 1 {
-						_, rb := utf8.decode_last_rune_in_string(text[pos:cut])
-						if rb > 0 && cut - rb > pos { cut -= rb }
-					}
+					if cut > pos + 1 && before_j > pos { cut = before_j }
 					if cut <= pos {
 						// The overflow landed on the first rune of the line
 						// and it's multi-byte (emoji / CJK / accented) wider
@@ -5574,9 +5569,7 @@ build_visual_lines :: proc(
 						// single rune can't shrink — emit exactly it so we
 						// always advance (else `pos` sticks and we'd spin
 						// emitting empty lines until OOM).
-						_, rb := utf8.decode_rune_in_string(text[pos:])
-						cut = pos + max(rb, 1)
-						if cut > le { cut = le }
+						cut = pos + max(grapheme_step(text[:le], pos), 1)
 					}
 					append(&out, Visual_Line{start = pos, end = cut})
 					pos = cut
@@ -5663,6 +5656,17 @@ grapheme_next_step :: proc(s: string, start: int) -> int {
 	step := hi
 	if step <= 0 { step = 1 }
 	return step
+}
+
+// grapheme_step is how many bytes the character at `i` spans, for walking
+// text a whole character at a time (hit-testing, hard line breaks). ASCII
+// followed by ASCII is always its own cluster, so that case skips the iterator.
+@(private)
+grapheme_step :: proc(s: string, i: int) -> int {
+	if i >= len(s) { return 0 }
+	if i + 1 >= len(s) { return 1 }
+	if s[i] < 0x80 && s[i + 1] < 0x80 && s[i] != '\r' { return 1 }
+	return grapheme_next_step(s, i)
 }
 
 // mask_byte_to_real_byte maps a byte offset in a password field's

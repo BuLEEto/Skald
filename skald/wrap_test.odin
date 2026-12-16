@@ -699,3 +699,68 @@ draw_stroke_aa_adds_fringe :: proc(t: ^testing.T) {
 	testing.expect(t, hard > 0, "default stroke emits a strip")
 	testing.expect(t, aa > hard, "aa stroke emits more geometry (the fringe)")
 }
+
+// Characters built from several code points (emoji + variation selector or
+// skin tone, flags, ZWJ families, base + combining accent) are one caret stop
+// and one unbreakable unit: a click never lands inside one, and a hard line
+// break never splits one.
+@(private = "file")
+CLUSTER_TEXTS := []string{
+	"plain ascii text here",
+	"ok \U0001F44D fine",
+	"ok ❤️ fine",
+	"ok \U0001F44D\U0001F3FD fine",
+	"ok \U0001F1EC\U0001F1E7 fine",
+	"ok \U0001F468‍\U0001F469‍\U0001F467 fine",
+	"café résumé",
+}
+
+@(private = "file")
+cluster_bounds :: proc(s: string) -> map[int]bool {
+	ok := make(map[int]bool, context.temp_allocator)
+	ok[0] = true
+	for i := 0; i < len(s); { i += max(grapheme_next_step(s, i), 1); ok[i] = true }
+	return ok
+}
+
+@(test)
+click_never_lands_inside_a_character :: proc(t: ^testing.T) {
+	r := runa_renderer()
+	defer free_runa_renderer(r)
+	if r.text.runa_state == nil { return }
+	for s in CLUSTER_TEXTS {
+		ok := cluster_bounds(s)
+		w, _ := measure_text(r, s, 16)
+		for x := f32(0); x <= w + 2; x += 1 {
+			idx := byte_index_at_x(r, s, 16, 0, x)
+			testing.expectf(t, ok[idx], "%q: x=%v gave byte %d, inside a character", s, x, idx)
+			sidx := styled_byte_index_at_x(r, s, 0, len(s), 16, 0, nil, x)
+			testing.expectf(t, ok[sidx], "%q: styled x=%v gave byte %d, inside a character", s, x, sidx)
+		}
+	}
+}
+
+@(test)
+hard_break_never_splits_a_character :: proc(t: ^testing.T) {
+	r := runa_renderer()
+	defer free_runa_renderer(r)
+	if r.text.runa_state == nil { return }
+	rows := []string{
+		strings.repeat("\U0001F1EC\U0001F1E7", 10, context.temp_allocator),          // flags
+		strings.repeat("\U0001F44D\U0001F3FD", 10, context.temp_allocator),          // toned thumbs
+		strings.repeat("\U0001F468‍\U0001F469‍\U0001F467", 6, context.temp_allocator),
+	}
+	for s in rows {
+		ok := cluster_bounds(s)
+		for w := f32(40); w <= 200; w += 8 {
+			for vl in build_visual_lines(r, s, 16, w, true, 0) {
+				testing.expectf(t, ok[vl.start] && ok[vl.end], "editor wrap at %v split a character (%d..%d)", w, vl.start, vl.end)
+			}
+			at := 0 // the row has no spaces, so the wrapped lines concatenate back to it
+			for line in wrap_text(r, s, w, 16, 0) {
+				at += len(line)
+				testing.expectf(t, ok[at], "label wrap at %v split a character at byte %d", w, at)
+			}
+		}
+	}
+}

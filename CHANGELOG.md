@@ -14,6 +14,11 @@ bug fixes bump the patch.
 
 ### Fixed
 
+- **The caret and hard line breaks respect whole characters.** A click or
+  Up/Down could put the caret inside an emoji sequence (❤️, a skin-toned emoji,
+  a flag, a ZWJ family) or between a letter and its combining accent, and a long
+  unbreakable run could be cut mid-sequence across two lines. Both now step by
+  grapheme cluster, as the arrow keys and Backspace already did.
 - **Per-frame vertex and index buffers.** A window had one pair for two frames in
   flight, so a frame could overwrite, or free while growing, buffers the GPU was
   still reading (`VUID-vkDestroyBuffer-buffer-00922`).

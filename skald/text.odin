@@ -650,7 +650,8 @@ text_line_advances :: proc(
 // string. Used by text_input to translate a mouse click in the content
 // region into a caret position.
 //
-// The search walks rune-by-rune, measuring the prefix up to each boundary.
+// The search walks character by character (grapheme clusters, so the caret
+// never lands inside an emoji sequence), measuring the prefix up to each.
 // That's O(n²) in string length — fine for single-line UI fields where n
 // is small. If we ever host a prose editor this will want per-glyph advances
 // pulled from the fontstash state instead.
@@ -668,7 +669,7 @@ byte_index_at_x :: proc(
 	prev_i: int = 0
 	i := 0
 	for i < len(text) {
-		step := utf8_step(text, i)
+		step := max(grapheme_step(text, i), 1)
 		next_i := i + step
 		w, _ := measure_text(r, text[:next_i], size, font)
 		if w >= x {
@@ -820,9 +821,7 @@ styled_byte_index_at_x :: proc(
 	prev_i := lo
 	i := lo
 	for i < hi {
-		step := utf8_step(buf, i)
-		next := i + step
-		if next > hi { next = hi }
+		next := i + max(grapheme_step(buf[:hi], i), 1)
 		w := styled_width(r, buf, lo, next, size, base_font, styles)
 		if w >= x {
 			// Nearest boundary: edge before (prev_i) or after (next).
@@ -922,8 +921,8 @@ expand_tabs :: proc(s: string) -> string {
 // Existing newlines in `text` (any of `\n`, `\r\n`, `\r`) force a break.
 // Returned slice and its backing strings all live in context.temp_allocator
 // — valid for the rest of the frame, not across frames.
-// wrap_break_prefix returns the byte length (cut on a UTF-8 rune boundary,
-// always ≥ one rune) of the widest prefix of `s[off:end]` whose width fits
+// wrap_break_prefix returns the byte length (cut on a character boundary, so
+// an emoji sequence is never split; always ≥ one character) of the widest prefix of `s[off:end]` whose width fits
 // `max_w` logical pixels. `adv` is the cumulative byte-advance table for the
 // whole of `s` (from text_line_advances), so width is read as a subtraction;
 // rendered width is monotonic in prefix length, so it binary-searches the
@@ -931,12 +930,11 @@ expand_tabs :: proc(s: string) -> string {
 // token (long URL / hash / base64) wider than the wrap width.
 @(private)
 wrap_break_prefix :: proc(adv: []f32, s: string, off, end: int, max_w: f32) -> int {
-	bounds: [dynamic]int   // rune-start byte offsets in [off, end], then end
+	bounds: [dynamic]int   // character-start byte offsets in [off, end], then end
 	bounds.allocator = context.temp_allocator
 	for i := off; i < end; {
 		append(&bounds, i)
-		_, n := utf8.decode_rune_in_string(s[i:])
-		i += max(n, 1)
+		i += max(grapheme_step(s[:end], i), 1)
 	}
 	append(&bounds, end)
 	// Largest k≥1 with width(s[off:bounds[k]]) ≤ max_w. Floors at 1 rune so a
