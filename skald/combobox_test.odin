@@ -99,7 +99,7 @@ combobox_stays_open_after_the_click_releases :: proc(t: ^testing.T) {
 		f.input.mouse_buttons[.Left] = true
 		ctx := cb_begin_frame(&f)
 		cb_stamp_rect(&f, id, cb_trigger)
-		_, _, _ = _combobox_impl(&ctx, "Alpha", options, id = id, width = 220)
+		_, _, _, _ = _combobox_impl(&ctx, "Alpha", options, id = id, width = 220)
 	}
 	testing.expect(t, f.ws.states[id].open, "press on the trigger should open the popover")
 
@@ -109,7 +109,7 @@ combobox_stays_open_after_the_click_releases :: proc(t: ^testing.T) {
 		f.input.mouse_released[.Left] = true
 		ctx := cb_begin_frame(&f)
 		cb_stamp_rect(&f, id, cb_trigger)
-		_, _, _ = _combobox_impl(&ctx, "Alpha", options, id = id, width = 220)
+		_, _, _, _ = _combobox_impl(&ctx, "Alpha", options, id = id, width = 220)
 	}
 	testing.expect(t, f.ws.states[id].open,
 		"releasing the button that opened it must leave the popover open")
@@ -119,7 +119,7 @@ combobox_stays_open_after_the_click_releases :: proc(t: ^testing.T) {
 		f.input = Input{mouse_pos = cb_on_trigger}
 		ctx := cb_begin_frame(&f)
 		cb_stamp_rect(&f, id, cb_trigger)
-		_, _, _ = _combobox_impl(&ctx, "Alpha", options, id = id, width = 220)
+		_, _, _, _ = _combobox_impl(&ctx, "Alpha", options, id = id, width = 220)
 	}
 	testing.expect(t, f.ws.states[id].open, "the popover should stay open on an idle frame")
 }
@@ -193,7 +193,7 @@ combobox_release_over_overlapping_trigger_keeps_popover_open :: proc(t: ^testing
 		f.input.mouse_buttons[.Left] = true
 		ctx := cb_begin_frame(&f)
 		cb_stamp_rect(&f, id, cb_low_trigger)
-		_, _, _ = _combobox_impl(&ctx, "Alpha", CB_MANY, id = id, width = 220, free_form = true)
+		_, _, _, _ = _combobox_impl(&ctx, "Alpha", CB_MANY, id = id, width = 220, free_form = true)
 	}
 	testing.expect(t, f.ws.states[id].open, "press on the trigger should open the popover")
 
@@ -204,7 +204,7 @@ combobox_release_over_overlapping_trigger_keeps_popover_open :: proc(t: ^testing
 		f.input.mouse_released[.Left] = true
 		ctx := cb_begin_frame(&f)
 		cb_stamp_rect(&f, id, cb_low_trigger)
-		_, _, changed = _combobox_impl(&ctx, "Alpha", CB_MANY, id = id, width = 220, free_form = true)
+		_, _, changed, _ = _combobox_impl(&ctx, "Alpha", CB_MANY, id = id, width = 220, free_form = true)
 	}
 	testing.expect(t, f.ws.states[id].open,
 		"releasing over a trigger the popover overlaps must keep it open")
@@ -233,19 +233,34 @@ combobox_release_on_row_outside_trigger_still_selects :: proc(t: ^testing.T) {
 		f.input.mouse_buttons[.Left] = true
 		ctx := cb_begin_frame(&f)
 		cb_stamp_rect(&f, id, cb_low_trigger)
-		_, _, _ = _combobox_impl(&ctx, "Alpha", CB_MANY, id = id, width = 220, free_form = true)
+		_, _, _, _ = _combobox_impl(&ctx, "Alpha", CB_MANY, id = id, width = 220, free_form = true)
 	}
 	testing.expect(t, f.ws.states[id].open, "press on the trigger should open the popover")
 
 	// Release high in the overlay (well above the trigger's y-band).
 	changed: bool
+	picked:  string
+	index:   int
 	{
 		f.input = Input{mouse_pos = [2]f32{60, 95}}
 		f.input.mouse_released[.Left] = true
 		ctx := cb_begin_frame(&f)
 		cb_stamp_rect(&f, id, cb_low_trigger)
-		_, _, changed = _combobox_impl(&ctx, "Alpha", CB_MANY, id = id, width = 220, free_form = true)
+		_, picked, changed, index = _combobox_impl(&ctx, "Alpha", CB_MANY, id = id, width = 220, free_form = true)
 	}
 	testing.expect(t, changed, "a release on a row outside the trigger should still select")
+	many := CB_MANY
+	testing.expect(t, index >= 0 && index < len(many) && many[index] == picked,
+		"the reported index must be the picked option's place in `options`")
 	testing.expect(t, !f.ws.states[id].open, "selecting a row closes the popover")
+}
+
+@(test)
+selected_option_tells_same_named_options_apart :: proc(t: ^testing.T) {
+	opts := []string{"Tea", "Lime", "Pear", "Lime"}
+	testing.expect_value(t, _selected_option(opts, "Lime", 3), 3)
+	testing.expect_value(t, _selected_option(opts, "Lime", -1), 1) // no index: first match
+	testing.expect_value(t, _selected_option(opts, "Lime", 2), 1)  // index names another option
+	testing.expect_value(t, _selected_option(opts, "Lime", 9), 1)  // out of range
+	testing.expect_value(t, _selected_option(opts, "Kiwi", 0), -1)
 }

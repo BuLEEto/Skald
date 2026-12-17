@@ -115,7 +115,7 @@ combobox_overlay_stamp_matches_render :: proc(t: ^testing.T) {
 	ws.states[id] = Widget_State{kind = .Combobox, last_rect = trigger, last_frame = ws.frame, open = true}
 	ctx := Ctx(SOP_Msg){theme = &th, labels = &lb, widgets = &ws, input = &input, msgs = &msgs, renderer = r}
 
-	v, _, _ := _combobox_impl(&ctx, "", options, id = id, width = 220, filter = false)
+	v, _, _, _ := _combobox_impl(&ctx, "", options, id = id, width = 220, filter = false)
 
 	testing.expect(t, len(ws.overlay_rects) > 0, "combobox stamped an overlay rect")
 	pred := ws.overlay_rects[len(ws.overlay_rects) - 1]

@@ -11,9 +11,17 @@ bug fixes bump the patch.
 - **`collapsible(..., header_bg, header_fg)`.** A background band for the header
   and a colour for its title and chevron. Hover and focus show as shades of the
   band. Defaults are unchanged.
+- **`select` and `combobox` can report the option's index.** Pass an
+  `on_change(value, index)` callback (a payload form exists too) to get the
+  option's place in `options`, like `radio_group`, `segmented` and `tabs`
+  already give. `combobox` reports -1 for free-form text that is not an
+  option. Pass the stored index back as `selected_index` and two options with
+  the same label are told apart. The text-only callbacks are unchanged.
 
 ### Fixed
 
+- **`select` marks one row when two options share a label.** Both were shown
+  as selected; it is now the first match, or the one `selected_index` names.
 - **Refreshed the vendored `runa` to 1.6.0.** Indic text (Devanagari, Bengali,
   Tamil and the rest): glyphs keep their text positions after conjuncts and
   reorders, a left-side vowel sign no longer draws before the preceding space,

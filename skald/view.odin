@@ -6621,7 +6621,7 @@ spinner :: proc(
 // when the dropdown is open, so opening/closing reshuffles positional
 // Widget_IDs for siblings that come after. Place the select near the
 // end of the view tree until explicit Widget_IDs land (Phase 5.6).
-select :: proc{select_simple, select_payload}
+select :: proc{select_simple, select_payload, select_indexed, select_indexed_payload}
 
 @(private)
 _select_impl :: proc(
@@ -6633,6 +6633,7 @@ _select_impl :: proc(
 	width:       f32    = 0,
 	placeholder: string = "",
 	disabled:   bool   = false,
+	selected_index: int = -1,
 ) -> View {
 	th := ctx.theme
 	placeholder := placeholder
@@ -6732,10 +6733,7 @@ _select_impl :: proc(
 	// value is visible (native dropdown behaviour). Centre-ish it in the
 	// viewport, clamped to the valid range. No-op when the list fits.
 	if scrolled && st.open && !prev_open {
-		selected_idx := 0
-		for opt, i in options {
-			if opt == value { selected_idx = i; break }
-		}
+		selected_idx := max(_selected_option(options, value, selected_index), 0)
 		view_h     := menu_h - 2 * (BORDER_W + overlay_pad)
 		content_h  := f32(len(options)) * opt_h
 		desired    := f32(selected_idx) * opt_h - (view_h - opt_h) / 2
@@ -6810,8 +6808,9 @@ _select_impl :: proc(
 	// sweep would fire and immediately kill the just-opened popover.
 	scope := widget_scope_push(ctx, u64(id))
 	rows := make([dynamic]View, 0, len(options), context.temp_allocator)
+	selected := _selected_option(options, value, selected_index)
 	for opt, i in options {
-		is_selected := opt == value
+		is_selected := i == selected
 		row_bg := th.color.elevated
 		if is_selected { row_bg = th.color.selection }
 		append(&rows, select_option_row(ctx, opt, option_msgs[i], row_bg, th))
@@ -6950,6 +6949,47 @@ select_payload :: proc(
 		id = id, width = width, placeholder = placeholder, disabled = disabled)
 }
 
+// select_indexed / select_indexed_payload also hand `on_change` the option's
+// position in `options`: use it when the options mirror a list of your own
+// items, or when two options can share a label. Pass the stored index back
+// as `selected_index` so the right one of two same-named options is marked.
+select_indexed :: proc(
+	ctx:         ^Ctx($Msg),
+	value:       string,
+	options:     []string,
+	on_change:   proc(new_value: string, index: int) -> Msg,
+	id:          Widget_ID = 0,
+	width:       f32    = 0,
+	placeholder: string = "",
+	disabled:   bool   = false,
+	selected_index: int = -1,
+) -> View {
+	msgs := make([]Msg, len(options), context.temp_allocator)
+	for opt, i in options { msgs[i] = on_change(opt, i) }
+	return _select_impl(ctx, value, options, msgs,
+		id = id, width = width, placeholder = placeholder, disabled = disabled,
+		selected_index = selected_index)
+}
+
+select_indexed_payload :: proc(
+	ctx:         ^Ctx($Msg),
+	value:       string,
+	options:     []string,
+	payload:     $Payload,
+	on_change:   proc(payload: Payload, new_value: string, index: int) -> Msg,
+	id:          Widget_ID = 0,
+	width:       f32    = 0,
+	placeholder: string = "",
+	disabled:   bool   = false,
+	selected_index: int = -1,
+) -> View {
+	msgs := make([]Msg, len(options), context.temp_allocator)
+	for opt, i in options { msgs[i] = on_change(payload, opt, i) }
+	return _select_impl(ctx, value, options, msgs,
+		id = id, width = width, placeholder = placeholder, disabled = disabled,
+		selected_index = selected_index)
+}
+
 // combobox is `select`'s typeable cousin: a text trigger with a
 // dropdown that lists the `options`. Typing filters the visible list
 // (by default); arrow-keys move the highlight; Enter / click commits.
@@ -6989,7 +7029,19 @@ select_payload :: proc(
 // Clicking outside the trigger-or-dropdown also dismisses without
 // committing. Max input length follows `max_chars` the same way
 // `text_input` does.
-combobox :: proc{combobox_simple, combobox_payload}
+combobox :: proc{combobox_simple, combobox_payload, combobox_indexed, combobox_indexed_payload}
+
+// _selected_option: which option is the chosen one? `selected_index` when
+// it names an option equal to `value`, else the first option equal to
+// `value`, else -1. The index is what tells two same-named options apart.
+@(private)
+_selected_option :: proc(options: []string, value: string, selected_index: int) -> int {
+	if selected_index >= 0 && selected_index < len(options) && options[selected_index] == value {
+		return selected_index
+	}
+	for opt, i in options { if opt == value { return i } }
+	return -1
+}
 
 @(private)
 _combobox_impl :: proc(
@@ -7010,7 +7062,9 @@ _combobox_impl :: proc(
 	// baseline for short lists; bump it for known-large catalogues
 	// (model pickers, country lists, …).
 	max_rows:    int       = 8,
-) -> (view: View, new_value: string, changed: bool) {
+	selected_index: int    = -1,
+) -> (view: View, new_value: string, changed: bool, index: int) {
+	index = -1 // stays -1 for free-form text that is not an option
 	th := ctx.theme
 	id := widget_resolve_id(ctx, id)
 	if !disabled { widget_make_focusable(ctx, id) }
@@ -7045,10 +7099,7 @@ _combobox_impl :: proc(
 		// native combobox / popup-button behaviour. Falls back to row
 		// 0 when `value` doesn't match any option (initial blank
 		// state, or a stale value after the options list changed).
-		selected_idx := 0
-		for opt, i in options {
-			if opt == value { selected_idx = i; break }
-		}
+		selected_idx := max(_selected_option(options, value, selected_index), 0)
 		st.drag_donor = selected_idx
 		// Pre-position the dropdown's internal scroll so the
 		// highlighted row lands in view. We compute opt_h locally here
@@ -7249,6 +7300,7 @@ _combobox_impl :: proc(
 		if .Enter in keys {
 			if len(visible) > 0 {
 				new_value, changed = options[visible[highlight]], true
+				index = visible[highlight]
 				widget_focus(ctx, 0)
 				focused  = false
 				st.open  = false
@@ -7317,6 +7369,7 @@ _combobox_impl :: proc(
 		idx := int(rel_y / opt_h)
 		if idx >= 0 && idx < len(visible) {
 			new_value, changed = options[visible[idx]], true
+			index = visible[idx]
 			widget_focus(ctx, 0)
 			focused = false
 			st.open = false
@@ -7515,7 +7568,7 @@ combobox_simple :: proc(
 	max_chars:   int       = 0,
 	max_rows:    int       = 8,
 ) -> View {
-	view, new_value, changed := _combobox_impl(
+	view, new_value, changed, _ := _combobox_impl(
 		ctx, value, options,
 		id = id, width = width, placeholder = placeholder,
 		filter = filter, free_form = free_form,
@@ -7541,7 +7594,7 @@ combobox_payload :: proc(
 	max_chars:   int       = 0,
 	max_rows:    int       = 8,
 ) -> View {
-	view, new_value, changed := _combobox_impl(
+	view, new_value, changed, _ := _combobox_impl(
 		ctx, value, options,
 		id = id, width = width, placeholder = placeholder,
 		filter = filter, free_form = free_form,
@@ -7549,6 +7602,63 @@ combobox_payload :: proc(
 		max_rows = max_rows,
 	)
 	if changed { send(ctx, on_change(payload, new_value)) }
+	return view
+}
+
+// combobox_indexed / combobox_indexed_payload also hand `on_change` the
+// option's position in `options` (not in the filtered dropdown). The index
+// is -1 when `free_form` commits typed text that is not an option. Pass the
+// stored index back as `selected_index` so reopening highlights that option.
+combobox_indexed :: proc(
+	ctx:         ^Ctx($Msg),
+	value:       string,
+	options:     []string,
+	on_change:   proc(new_value: string, index: int) -> Msg,
+	id:          Widget_ID = 0,
+	width:       f32       = 0,
+	placeholder: string    = "",
+	filter:      bool      = true,
+	free_form:   bool      = false,
+	disabled:   bool      = false,
+	max_chars:   int       = 0,
+	max_rows:    int       = 8,
+	selected_index: int    = -1,
+) -> View {
+	view, new_value, changed, index := _combobox_impl(
+		ctx, value, options,
+		id = id, width = width, placeholder = placeholder,
+		filter = filter, free_form = free_form,
+		disabled = disabled, max_chars = max_chars,
+		max_rows = max_rows, selected_index = selected_index,
+	)
+	if changed { send(ctx, on_change(new_value, index)) }
+	return view
+}
+
+combobox_indexed_payload :: proc(
+	ctx:         ^Ctx($Msg),
+	value:       string,
+	options:     []string,
+	payload:     $Payload,
+	on_change:   proc(payload: Payload, new_value: string, index: int) -> Msg,
+	id:          Widget_ID = 0,
+	width:       f32       = 0,
+	placeholder: string    = "",
+	filter:      bool      = true,
+	free_form:   bool      = false,
+	disabled:   bool      = false,
+	max_chars:   int       = 0,
+	max_rows:    int       = 8,
+	selected_index: int    = -1,
+) -> View {
+	view, new_value, changed, index := _combobox_impl(
+		ctx, value, options,
+		id = id, width = width, placeholder = placeholder,
+		filter = filter, free_form = free_form,
+		disabled = disabled, max_chars = max_chars,
+		max_rows = max_rows, selected_index = selected_index,
+	)
+	if changed { send(ctx, on_change(payload, new_value, index)) }
 	return view
 }
 
