@@ -171,6 +171,7 @@ Font :: struct {
 	_has_cff2:  bool,
 	_gsub:      parse.Gsub,
 	_gpos:      parse.Gpos,
+	_gdef:      parse.Gdef,
 	_colr:      parse.Colr,
 	_cpal:      parse.Cpal,
 	_fvar:      parse.Fvar,
@@ -181,6 +182,7 @@ Font :: struct {
 	_axis_values: []f32,                 // normalised, post-avar, per-axis. nil if no fvar.
 	_has_gsub:  bool,
 	_has_gpos:  bool,
+	_has_gdef:  bool,
 	_has_colr:  bool,
 	_has_fvar:  bool,
 	_has_avar:  bool,
@@ -239,7 +241,8 @@ Line :: struct {
 }
 
 // Font_Stack is a caller-owned, fallback-ordered list of fonts. The
-// first font that covers each codepoint wins.
+// first font that covers a whole grapheme cluster wins; if none does,
+// the first font that covers each codepoint.
 Font_Stack :: distinct []^Font
 
 // Feature names the three ligature features for the deprecated
@@ -332,59 +335,8 @@ layout_paragraph :: proc(text: string, opts: Paragraph_Opts, cache: ^Cache = nil
 		cp_bidi_levels, cp_byte_offsets_for_bidi = bidi.resolve_levels(text, bd, context.temp_allocator)
 	}
 
-	// Walk codepoints, group into runs of same (font, script). A run
-	// break happens whenever either the picked font or the resolved
-	// script changes. `Common` and `Inherited` codepoints fold into
-	// the preceding run per UAX #24's resolution rules; the
-	// per-codepoint script comes from `itemize.script_of`.
-	Run :: struct {
-		font:        ^Font,
-		text_start:  int,
-		text_end:    int,
-		script:      itemize.Script_Code,
-	}
-	runs := make([dynamic]Run, 0, 4, context.temp_allocator)
-
-	cur_font:    ^Font
-	cur_script:  itemize.Script_Code = itemize.COMMON
-	run_start := 0
-	// Walk codepoints via the actual UTF-8 decoder rather than `for r
-	// in text`. The shortcut form was paired with `utf8_byte_len(r)`
-	// which derives the advance from the DECODED rune value — fine
-	// for valid input, but wrong for invalid UTF-8: the iterator
-	// returns `U+FFFD` after consuming 1 raw byte, while
-	// `utf8_byte_len(U+FFFD)` returns 3, so `byte_off` over-counts
-	// and eventually exceeds `len(text)`. The next slice that uses
-	// these offsets goes out of bounds and the runtime traps
-	// (`SIGILL` / "Illegal instruction"). Using the decoder's actual
-	// `size` return value keeps the offsets honest for any byte
-	// sequence the caller might hand us (network data, clipboard,
-	// truncated buffers, etc.).
-	byte_off := 0
-	for byte_off < len(text) {
-		r, byte_len := utf8.decode_rune_in_string(text[byte_off:])
-		picked := pick_font_for_rune(opts.fonts, r)
-		raw_script := itemize.script_of(r)
-		// UAX #24 resolution: Common / Inherited fold into the
-		// surrounding run. They only "set" the script if no real
-		// script has appeared yet.
-		next_script := cur_script
-		if raw_script != itemize.COMMON && raw_script != itemize.INHERITED {
-			next_script = raw_script
-		} else if cur_font == nil {
-			next_script = raw_script
-		}
-		if cur_font != nil && (picked != cur_font || next_script != cur_script) {
-			append(&runs, Run{font = cur_font, text_start = run_start, text_end = byte_off, script = cur_script})
-			run_start = byte_off
-		}
-		cur_font   = picked
-		cur_script = next_script
-		byte_off += byte_len
-	}
-	if cur_font != nil {
-		append(&runs, Run{font = cur_font, text_start = run_start, text_end = byte_off, script = cur_script})
-	}
+	// Group the text into runs of one (font, script): see `split_font_runs`.
+	runs := split_font_runs(opts.fonts, text, context.temp_allocator)
 
 	// Shape each run and concatenate. With a non-nil cache, runs hit
 	// `shape_text_cached` and return the cache-owned glyph slice
@@ -451,6 +403,19 @@ layout_paragraph :: proc(text: string, opts: Paragraph_Opts, cache: ^Cache = nil
 // Greedy first-fit: accumulate glyphs until adding the next would
 // exceed `max_width`; cut at the most recent allowed break. Mandatory
 // breaks (LF / CR / NL) force a cut regardless of width.
+//
+// Spaces (U+0020) hang: a space never causes a break, so it stays on the
+// line it follows and a line never starts with one after a soft wrap. At a
+// soft wrap the line's trailing spaces get `x_advance = 0` (the glyphs and
+// their clusters stay, for carets), so a word that fits is not pushed down
+// by the space after it and `Line.width` is still the sum of the advances.
+// On the last line, or one ended by a mandatory break, trailing spaces keep
+// their width ("abc " measures with its space); only one that does not fit
+// takes no room.
+//
+// When no break opportunity fits, the forced cut lands on a grapheme
+// cluster boundary and never between glyphs that share a `cluster`. A
+// character wider than the line stays whole and overflows.
 @(private)
 wrap_glyphs :: proc(text: string, all_glyphs: []Paragraph_Glyph, max_width, line_h, baseline: f32, allocator: mem.Allocator) -> []Line {
 	// Build a set of break-opportunity byte offsets from the source
@@ -517,11 +482,33 @@ wrap_glyphs :: proc(text: string, all_glyphs: []Paragraph_Glyph, max_width, line
 	line_start_glyph := 0
 	cur_width: f32 = 0
 	last_break_glyph := -1            // glyph index *after* which a break is allowed
+	grapheme_start: []bool            // by byte offset; built once, on the first forced cut
+	no_cut_to := 0                    // glyphs up to here were searched for a forced cut and have none
 
-	emit_line := proc(out: ^[dynamic]Line, glyphs: []Paragraph_Glyph, start, end_exclusive: int, line_h, baseline: f32, allocator: mem.Allocator) -> f32 {
+	is_space :: proc(text: string, g: Paragraph_Glyph) -> bool {
+		return int(g.cluster) < len(text) && text[g.cluster] == ' '
+	}
+
+	// `soft` = this line ends at a soft wrap (not the last line, not a
+	// mandatory break). Trailing spaces are handled here, in logical order,
+	// before the visual reorder (on an RTL line they end up leftmost).
+	emit_line := proc(out: ^[dynamic]Line, text: string, glyphs: []Paragraph_Glyph, start, end_exclusive: int, soft: bool, max_width, line_h, baseline: f32, allocator: mem.Allocator) -> f32 {
 		span := glyphs[start:end_exclusive]
 		copy_buf := make([]Paragraph_Glyph, len(span), allocator)
 		copy(copy_buf, span)
+
+		if soft {
+			for k := len(copy_buf) - 1; k >= 0 && is_space(text, copy_buf[k]); k -= 1 {
+				copy_buf[k].x_advance = 0
+			}
+		} else if max_width > 0 {
+			total: f32 = 0
+			for g in copy_buf { total += g.x_advance }
+			for k := len(copy_buf) - 1; k >= 0 && total > max_width && is_space(text, copy_buf[k]); k -= 1 {
+				total -= copy_buf[k].x_advance
+				copy_buf[k].x_advance = 0
+			}
+		}
 
 		// UAX #9 L2 per-line reorder: from the highest level present
 		// down to the lowest odd level, reverse contiguous spans of
@@ -541,21 +528,47 @@ wrap_glyphs :: proc(text: string, all_glyphs: []Paragraph_Glyph, max_width, line
 
 		// Mandatory break BEFORE this glyph?
 		if cp_idx > 0 && cp_idx < len(runes) && mandatory[cp_idx] {
-			emit_line(&out, all_glyphs, line_start_glyph, gi, line_h, baseline, allocator)
+			emit_line(&out, text, all_glyphs, line_start_glyph, gi, false, max_width, line_h, baseline, allocator)
 			line_start_glyph = gi
 			cur_width = 0
 			last_break_glyph = -1
 		}
 
-		// Width check (only when wrapping is requested).
-		if max_width > 0 && cur_width + g.x_advance > max_width && gi > line_start_glyph {
+		// Width check (only when wrapping is requested). A space never
+		// triggers it: it hangs at the end of the line it follows. It is a
+		// loop because one cut may not be enough: after a soft wrap the
+		// glyphs carried down (the start of a long word) plus this one can
+		// still be too wide, and that needs a forced cut as well.
+		for max_width > 0 && !is_space(text, g) && cur_width + g.x_advance > max_width && gi > line_start_glyph {
 			break_at := last_break_glyph
 			if break_at < line_start_glyph {
-				// No break opportunity found inside the run; force a
-				// break before the offending glyph rather than overflow.
-				break_at = gi - 1
+				// No break opportunity inside the line: force a cut at the
+				// last grapheme boundary at or before this glyph. If there
+				// is none (one character wider than the line), keep going
+				// and let it overflow until a boundary turns up.
+				if grapheme_start == nil {
+					grapheme_start = make([]bool, len(text) + 1, context.temp_allocator)
+					it := itemize.grapheme_iter_make(text)
+					for {
+						lo, _, ok := itemize.grapheme_iter_next(&it)
+						if !ok { break }
+						grapheme_start[lo] = true
+					}
+				}
+				// Only glyphs not searched before: a character wider than the
+				// line would otherwise be rescanned from the line's start for
+				// each of its glyphs (quadratic in a long ZWJ chain).
+				break_at = -1
+				for k := gi; k > max(line_start_glyph, no_cut_to); k -= 1 {
+					c := int(all_glyphs[k].cluster)
+					if all_glyphs[k].cluster != all_glyphs[k - 1].cluster && c < len(grapheme_start) && grapheme_start[c] {
+						break_at = k - 1
+						break
+					}
+				}
 			}
-			emit_line(&out, all_glyphs, line_start_glyph, break_at + 1, line_h, baseline, allocator)
+			if break_at < line_start_glyph { no_cut_to = gi; break } // no legal cut: overflow
+			emit_line(&out, text, all_glyphs, line_start_glyph, break_at + 1, true, max_width, line_h, baseline, allocator)
 			line_start_glyph = break_at + 1
 			// Recompute cur_width for the carried-forward glyphs.
 			cur_width = 0
@@ -566,14 +579,19 @@ wrap_glyphs :: proc(text: string, all_glyphs: []Paragraph_Glyph, max_width, line
 		cur_width += g.x_advance
 
 		// Track break opportunity AFTER this glyph (so the next glyph
-		// will see a candidate cut point at gi).
-		next_cp := cp_idx + 1
-		if next_cp < len(runes) && allowed[next_cp] {
-			last_break_glyph = gi
+		// will see a candidate cut point at gi). The question is whether a
+		// line may break before the NEXT glyph's codepoint. Asking about
+		// "this codepoint + 1" is wrong for a glyph of several codepoints:
+		// it misses the break after an emoji sequence or a flag, and counts
+		// a break inside a ligature ("->" allows one after the hyphen) as a
+		// break after it. Glyphs sharing a cluster are never separated.
+		if gi + 1 < len(all_glyphs) && all_glyphs[gi + 1].cluster != g.cluster {
+			next_cp := cluster_to_cp_idx(all_glyphs[gi + 1].cluster, cp_byte_offsets[:])
+			if next_cp < len(runes) && allowed[next_cp] { last_break_glyph = gi }
 		}
 	}
 	// Emit the tail.
-	emit_line(&out, all_glyphs, line_start_glyph, len(all_glyphs), line_h, baseline, allocator)
+	emit_line(&out, text, all_glyphs, line_start_glyph, len(all_glyphs), false, max_width, line_h, baseline, allocator)
 
 	// Caller (`layout_paragraph`) owns `all_glyphs`'s backing storage
 	// and frees it after we return — we hold a slice view, not the
@@ -596,27 +614,11 @@ measure_text :: proc(text: string, opts: Paragraph_Opts) -> (width, height: f32)
 
 	tmp := make([dynamic]Shaped_Glyph, 0, 32, context.temp_allocator)
 
-	// Same run-splitting as layout_paragraph, but we don't materialise
-	// glyphs into the caller's allocator. Uses the decoder's actual
-	// byte advance so invalid UTF-8 can't desync `byte_off`.
-	byte_off := 0
-	cur_font: ^Font
-	run_start := 0
-	for byte_off < len(text) {
-		r, byte_len := utf8.decode_rune_in_string(text[byte_off:])
-		picked := pick_font_for_rune(opts.fonts, r)
-		if picked != cur_font && cur_font != nil {
-			clear(&tmp)
-			shape_text(cur_font, text[run_start:byte_off], opts.size, &tmp, disable_features = opts.disable_features, features = opts.features)
-			for sg in tmp { width += sg.x_advance }
-			run_start = byte_off
-		}
-		cur_font = picked
-		byte_off += byte_len
-	}
-	if cur_font != nil {
+	// The same runs as layout_paragraph (font AND script), so the measured
+	// width is the laid-out width; only the glyphs are not materialised.
+	for run in split_font_runs(opts.fonts, text, context.temp_allocator) {
 		clear(&tmp)
-		shape_text(cur_font, text[run_start:byte_off], opts.size, &tmp, disable_features = opts.disable_features, features = opts.features)
+		shape_text(run.font, text[run.text_start:run.text_end], opts.size, &tmp, opentype_script_tag(run.script), disable_features = opts.disable_features, features = opts.features)
 		for sg in tmp { width += sg.x_advance }
 	}
 
@@ -717,6 +719,149 @@ pick_font_for_rune :: proc(stack: Font_Stack, r: rune) -> ^Font {
 		if font_lookup_glyph(f, r) != 0 { return f }
 	}
 	return stack[0]
+}
+
+// Font_Run is a stretch of text shaped in one call: one font, one script.
+@(private)
+Font_Run :: struct {
+	font:       ^Font,
+	text_start: int,
+	text_end:   int,
+	script:     itemize.Script_Code,
+}
+
+// split_font_runs groups `text` into runs of the same (font, script). A run
+// breaks when the picked font or the resolved script changes. `Common` and
+// `Inherited` codepoints fold into the surrounding run per UAX #24, and only
+// "set" the script if no real script has appeared yet. Fonts are picked by
+// `pick_font_span`, which keeps covered graphemes together.
+//
+// layout_paragraph, measure_text and measure_text_cached all shape these
+// same runs, which is what makes a measured width equal the laid-out one.
+//
+// Offsets advance by the decoder's actual byte count, never by a length
+// derived from the decoded rune: invalid UTF-8 decodes to U+FFFD after ONE
+// raw byte, and a 3-byte step would walk past `len(text)` and trap.
+@(private)
+split_font_runs :: proc(stack: Font_Stack, text: string, allocator: mem.Allocator) -> []Font_Run {
+	runs := make([dynamic]Font_Run, 0, 4, allocator)
+	cur_font:   ^Font
+	cur_script: itemize.Script_Code = itemize.COMMON
+	run_start := 0
+	byte_off  := 0
+	plain_until := 0 // see pick_font_span
+	for byte_off < len(text) {
+		r, size := utf8.decode_rune_in_string(text[byte_off:])
+		picked, byte_len := pick_font_span(stack, text, byte_off, r, size, &plain_until)
+		raw_script := itemize.script_of(r)
+		// A Common base (e.g. dotted circle) can take a script-specific mark.
+		if byte_len > size && (raw_script == itemize.COMMON || raw_script == itemize.INHERITED) {
+			for mark in text[byte_off + size:byte_off + byte_len] {
+				script := itemize.script_of(mark)
+				if script != itemize.COMMON && script != itemize.INHERITED {
+					raw_script = script
+					break
+				}
+			}
+		}
+		next_script := cur_script
+		if raw_script != itemize.COMMON && raw_script != itemize.INHERITED {
+			next_script = raw_script
+		} else if cur_font == nil {
+			next_script = raw_script
+		}
+		if cur_font != nil && (picked != cur_font || next_script != cur_script) {
+			append(&runs, Font_Run{font = cur_font, text_start = run_start, text_end = byte_off, script = cur_script})
+			run_start = byte_off
+		}
+		cur_font   = picked
+		cur_script = next_script
+		byte_off += byte_len
+	}
+	if cur_font != nil {
+		append(&runs, Font_Run{font = cur_font, text_start = run_start, text_end = byte_off, script = cur_script})
+	}
+	return runs[:]
+}
+
+// Choose one face per grapheme when possible. If none covers it, keep the
+// per-codepoint choices and remember the end so a long uncovered cluster
+// (e.g. a ZWJ chain) is scanned only once.
+@(private)
+pick_font_span :: proc(stack: Font_Stack, text: string, off: int, r: rune, size: int, plain_until: ^int) -> (font: ^Font, n: int) {
+	if off < plain_until^ || (r < 0x80 && (off + 1 == len(text) || text[off + 1] < 0x80)) {
+		return pick_font_for_rune(stack, r), size
+	}
+
+	rest := text[off:]
+	end := itemize.emoji_cluster_len(rest)
+	emoji := end > 0
+	if !emoji {
+		it := itemize.grapheme_iter_make(rest)
+		_, end, _ = itemize.grapheme_iter_next(&it)
+		if end == size { return pick_font_for_rune(stack, r), size }
+	}
+
+	// Some colour fonts map digits, # and * to blank glyphs. A cluster on
+	// one of those, or one asking for text (VS15), skips colour faces.
+	keycap_base := ('0' <= r && r <= '9') || r == '#' || r == '*'
+	text_only := !emoji && keycap_base
+	if !emoji && !text_only {
+		for c in rest[size:end] { if c == 0xFE0E { text_only = true; break } }
+	}
+	mono: ^Font
+	for f in stack {
+		if f._has_colr && text_only { continue }
+		if mono != nil && !f._has_colr { continue }
+		if !covers_cluster(f, rest[:end]) { continue }
+		if f._has_colr || !emoji { return f, end }
+		mono = f
+	}
+	// No colour face has the marks after the emoji: it keeps its colour, and
+	// the rest of the cluster is picked per codepoint.
+	if emoji {
+		for f in stack {
+			if !f._has_colr { continue }
+			if n := covered_prefix(f, rest[:end]); n > 0 {
+				plain_until^ = off + end
+				return f, n
+			}
+		}
+	}
+	if mono != nil { return mono, end }
+	plain_until^ = off + end
+	// A colour face can map the bare keycap base to a blank glyph.
+	// Prefer text for that base alone, leaving the mark to ordinary fallback.
+	if !emoji && keycap_base {
+		suffix := rest[size:end]
+		if suffix == "\u20E3" || suffix == "\uFE0E\u20E3" {
+			for f in stack {
+				if !f._has_colr && font_lookup_glyph(f, r) != 0 { return f, size }
+			}
+		}
+	}
+	return pick_font_for_rune(stack, r), size
+}
+
+// Bytes of `cluster` before the first codepoint `f` has no glyph for.
+@(private)
+covered_prefix :: proc(f: ^Font, cluster: string) -> int {
+	for r, i in cluster {
+		if !shape.is_default_ignorable(r) && font_lookup_glyph(f, r) == 0 { return i }
+	}
+	return len(cluster)
+}
+
+// Joiners and variation selectors affect shaping without needing a glyph.
+@(private)
+covers_cluster :: proc(f: ^Font, cluster: string) -> bool {
+	has_base := false
+	for r in cluster {
+		if shape.is_default_ignorable(r) { continue }
+		if font_lookup_glyph(f, r) == 0 { return false }
+		has_base = true
+	}
+	return has_base
 }
 
 @(private)
@@ -867,6 +1012,14 @@ font_load_at :: proc(data: []u8, dir_offset: u32, allocator := context.allocator
 		if gposerr == .None {
 			f._gpos = gp
 			f._has_gpos = true
+		}
+	}
+	if parse.has_table(&f._tables, parse.tag("GDEF")) {
+		gdef_bytes, _ := parse.find_table(&f._tables, data, parse.tag("GDEF"))
+		gd, gdeferr := parse.new_gdef(gdef_bytes)
+		if gdeferr == .None {
+			f._gdef = gd
+			f._has_gdef = true
 		}
 	}
 
@@ -1289,6 +1442,7 @@ shape_text :: proc(font: ^Font, text: string, size: f32, out: ^[dynamic]Shaped_G
 		hmtx         = &font._hmtx,
 		gsub         = &font._gsub if font._has_gsub else nil,
 		gpos         = &font._gpos if font._has_gpos else nil,
+		gdef         = &font._gdef if font._has_gdef else nil,
 		hvar         = &font._hvar if font._has_hvar else nil,
 		axis_values  = font._axis_values,
 		units_per_em = font.units_per_em,

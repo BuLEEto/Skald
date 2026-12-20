@@ -48,6 +48,7 @@ Shape_Inputs :: struct {
 	hmtx:         ^parse.Hmtx_Table,
 	gsub:         ^parse.Gsub,                // may be nil
 	gpos:         ^parse.Gpos,                // may be nil
+	gdef:         ^parse.Gdef,                // may be nil; tells marks from bases
 	hvar:         ^parse.Hvar,                // may be nil (static font or no HVAR)
 	axis_values:  []f32,                       // nil or all-zero → default instance
 	units_per_em: u16,
@@ -71,6 +72,38 @@ Feature :: enum u8 {
 Feature_Setting :: struct {
 	tag:   parse.Tag,                          // e.g. parse.FEAT_SMCP
 	value: u32,                                // 0 = off, non-zero = on
+}
+
+// Mark_Widths: what a script's shaping does with the advance of a GDEF
+// mark. Matches HarfBuzz's per-shaper choice.
+@(private)
+Mark_Widths :: enum u8 {
+	Zero_Late,  // zeroed after GPOS (the default)
+	Zero_Early, // zeroed before GPOS, so GPOS may still give it a width
+	Keep,       // left as the font has it
+}
+
+@(private)
+mark_widths :: proc(script: parse.Tag) -> Mark_Widths {
+	switch script {
+	case parse.tag("mymr"), parse.tag("mym2"): return .Zero_Early
+	case parse.tag("hang"):                    return .Keep
+	}
+	return .Keep if is_indic_script(script) else .Zero_Late
+}
+
+// is_rtl_script: is a run of this script laid out right to left? Shaping
+// sees glyphs in logical order; layout reverses RTL runs afterwards.
+@(private)
+is_rtl_script :: proc(script: parse.Tag) -> bool {
+	switch script {
+	case parse.tag("arab"), parse.tag("hebr"), parse.tag("syrc"), parse.tag("thaa"),
+	     parse.tag("nkoo"), parse.tag("samr"), parse.tag("mand"), parse.tag("adlm"),
+	     parse.tag("rohg"), parse.tag("mend"), parse.tag("phnx"), parse.tag("armi"),
+	     parse.tag("avst"), parse.tag("lydi"), parse.tag("cprt"), parse.tag("khar"):
+		return true
+	}
+	return false
 }
 
 // Shape_Run_Opts is the per-call options.
@@ -124,7 +157,6 @@ axis_values_non_default :: proc(values: []f32) -> bool {
 //
 // 17 ranges from Unicode 17.0 `tools/ucd/DerivedCoreProperties.txt`
 // (property `Default_Ignorable_Code_Point`).
-@(private)
 is_default_ignorable :: proc(r: rune) -> bool {
 	switch r {
 	case 0x00AD, 0x034F, 0x061C, 0x115F..=0x1160,
@@ -294,30 +326,97 @@ shape_run :: proc(in_: ^Shape_Inputs, opts: Shape_Run_Opts, text: string, size: 
 	// Stage 3: per-glyph horizontal advance from hmtx.
 	adjusts := make([]parse.Pos_Adjust, len(gids), context.temp_allocator)
 
+	// With GDEF glyph classes, positioning follows the OpenType model (see
+	// `parse.gpos_position`): `attach[i]` is the glyph mark i hangs from.
+	marks:  []bool
+	attach: []i32
+	if in_.gpos != nil && parse.gdef_has_classes(in_.gdef) {
+		marks  = make([]bool, len(gids), context.temp_allocator)
+		attach = make([]i32,  len(gids), context.temp_allocator)
+		for gid, i in gids {
+			attach[i] = -1
+			marks[i]  = parse.gdef_glyph_class(in_.gdef, gid) == .Mark
+		}
+	}
+
 	// Stage 4: GPOS — apply pair-positioning + mark-attachment
 	// features in font units. `kern` adjusts advance/letter spacing;
 	// `mark` snaps mark glyphs to base-glyph anchor points; `mkmk`
 	// stacks marks on previously-placed marks.
 	if in_.gpos != nil {
 		// kern is discretionary (a caller spacing text out turns it off);
-		// mark / mkmk are correctness and always run.
-		if feature_value(opts.features, parse.FEAT_KERN, true) {
-			parse.gpos_apply_feature(in_.gpos, gids[:], adjusts, opts.script, opts.language, parse.FEAT_KERN)
+		// the mark features are correctness and always run.
+		kern := feature_value(opts.features, parse.FEAT_KERN, true)
+		if attach != nil {
+			// `dist`, `abvm` and `blwm` are where Indic and South-East
+			// Asian fonts keep their spacing and mark positions.
+			feats := [6]parse.Tag{parse.tag("dist"), parse.tag("abvm"), parse.tag("blwm"), parse.tag("mark"), parse.tag("mkmk"), parse.FEAT_KERN}
+			transparent := make([]bool, len(gids), context.temp_allocator)
+			for i in 0..<min(len(gids), len(ignorable)) { transparent[i] = ignorable[i] }
+			parse.gpos_position(in_.gpos, in_.gdef, gids[:], adjusts, opts.script, opts.language, feats[:6 if kern else 5], transparent, attach)
+		} else {
+			if kern {
+				parse.gpos_apply_feature(in_.gpos, gids[:], adjusts, opts.script, opts.language, parse.FEAT_KERN)
+			}
+			parse.gpos_apply_feature(in_.gpos, gids[:], adjusts, opts.script, opts.language, parse.tag("mark"))
+			parse.gpos_apply_feature(in_.gpos, gids[:], adjusts, opts.script, opts.language, parse.tag("mkmk"))
 		}
-		parse.gpos_apply_feature(in_.gpos, gids[:], adjusts, opts.script, opts.language, parse.tag("mark"))
-		parse.gpos_apply_feature(in_.gpos, gids[:], adjusts, opts.script, opts.language, parse.tag("mkmk"))
+	}
+
+	// Final advances and offsets, in font units.
+	apply_hvar := in_.hvar != nil && axis_values_non_default(in_.axis_values)
+	widths := mark_widths(opts.script)
+	adv   := make([]f32, len(gids), context.temp_allocator)
+	x_off := make([]f32, len(gids), context.temp_allocator)
+	y_off := make([]f32, len(gids), context.temp_allocator)
+	for i in 0..<len(gids) {
+		m := parse.hmtx_glyph_metric(in_.hmtx, gids[i])
+		a := f32(m.advance_width)
+		if apply_hvar {
+			a += f32(parse.hvar_advance_delta(in_.hvar, gids[i], in_.axis_values))
+		}
+		// A mark takes no room of its own: it sits on its base. (Indic
+		// fonts are designed with spacing marks, so those keep theirs.)
+		is_mark := marks != nil && marks[i]
+		if is_mark && widths == .Zero_Early { a = 0 }
+		a += f32(adjusts[i].x_advance)
+		if is_mark && widths == .Zero_Late { a = 0 }
+		if i < len(ignorable) && ignorable[i] { a = 0 }
+		adv[i]   = a
+		x_off[i] = f32(adjusts[i].x_placement)
+		y_off[i] = f32(adjusts[i].y_placement)
+	}
+
+	// Resolve attachments. GPOS gave each attached mark the difference of
+	// the two anchors, as if mark and target shared an origin. The pen has
+	// in fact moved between them, so take that off, and add the target's
+	// own offset (a mark on a mark, or a base that was itself shifted).
+	// Left to right the pen passed the target and everything up to the
+	// mark; right to left the run is reversed later, so the mark is drawn
+	// first and the pen passes it and the marks between. Targets precede
+	// their marks, so one forward pass resolves chains.
+	if attach != nil {
+		before := make([]f32, len(gids) + 1, context.temp_allocator) // before[k] = Σ adv[0 ..< k]
+		for i in 0..<len(gids) { before[i + 1] = before[i] + adv[i] }
+		rtl := is_rtl_script(opts.script)
+		for i in 0..<len(gids) {
+			j := int(attach[i])
+			if j < 0 || j >= i { continue }
+			x_off[i] += x_off[j]
+			y_off[i] += y_off[j]
+			if rtl {
+				x_off[i] += before[i + 1] - before[j + 1]
+			} else {
+				x_off[i] -= before[i] - before[j]
+			}
+		}
 	}
 
 	// Stage 5: emit Shaped_Glyph slice in pixel space.
-	apply_hvar := in_.hvar != nil && axis_values_non_default(in_.axis_values)
 	for i in 0..<len(gids) {
-		m := parse.hmtx_glyph_metric(in_.hmtx, gids[i])
-		advance_units := f32(m.advance_width) + f32(adjusts[i].x_advance)
-		if apply_hvar {
-			advance_units += f32(parse.hvar_advance_delta(in_.hvar, gids[i], in_.axis_values))
-		}
-		x_off_units   := f32(adjusts[i].x_placement)
-		y_off_units   := f32(adjusts[i].y_placement)
+		advance_units := adv[i]
+		x_off_units   := x_off[i]
+		y_off_units   := y_off[i]
 
 		cluster: u32 = 0
 		if i < len(clusters) { cluster = clusters[i] }

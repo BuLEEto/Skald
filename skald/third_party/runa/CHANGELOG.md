@@ -11,6 +11,92 @@ new optional features) live under `### Added` / `### Changed`.
 
 ## Unreleased
 
+## 1.7.0 — 2026-12-20
+
+### Changed
+
+- **Emoji sequences pick their font as a whole (UTS #51).** The font was
+  chosen per codepoint, so a sequence was split wherever the text font
+  covered one of its parts: with Inter + an emoji font, "❤️" drew Inter's
+  black heart, "❤️‍🔥" and "👨‍❤️‍👨" came out in pieces, and a keycap "1️⃣"
+  never formed. A grapheme cluster that asks for emoji presentation
+  (U+FE0F, a skin tone, a ZWJ sequence, a flag, or an Emoji_Presentation
+  base such as ⬜ ⚡ 😀) now goes whole to the first colour font in the stack
+  that has its base. U+FE0E still asks for the text glyph; a bare ❤ © ™ or
+  digit keeps the text font; a stack with no colour font is unchanged.
+  Visible change: a symbol Unicode draws as an emoji by default (⚡ in a
+  code font) becomes the colour glyph; write U+FE0E after it for the old one.
+  New `itemize.emoji_cluster_len`, `is_emoji_presentation`,
+  `is_emoji_modifier`.
+
+- **Wrapping: the space after a word no longer needs room.** In
+  `layout_paragraph` with `max_width`, a space counted against the width, so
+  "alpha beta" was split at a width it fits in, and a space could start a
+  line or sit on a line by itself. Spaces (U+0020) now hang: a space never
+  causes a break and stays on the line it follows. At a soft wrap the line's
+  trailing spaces get `x_advance = 0`; the glyphs and their clusters stay, and
+  `Line.width` is still the sum of the advances. The last line, and a line
+  ended by a hard break, keep their trailing space's width ("abc " measures
+  with it) unless it does not fit. This moves line breaks: over a sweep of
+  widths about a quarter of wrapped paragraphs change, always by keeping a
+  word that fits; a paragraph never takes more lines than before.
+
+### Fixed
+
+- **A joiner or soft hyphen inside a right-to-left word no longer swaps its
+  halves.** A boundary-neutral character (ZWNJ, ZWJ, soft hyphen, U+200B)
+  kept the paragraph's level and split the word in two. It now takes the
+  level of the character before it (UAX #9 5.2). Ordinary Persian spelling
+  in a left-to-right paragraph hit this.
+
+- **`measure_text_cached` no longer returns a width shaped for another
+  script.** The shape cache key now includes script and language, so the
+  same characters in the same font under two scripts are cached apart.
+
+- **Font fallback keeps a grapheme together when one face covers it.**
+  Combining marks and joiners reach the shaper with their base. Emoji
+  prefer a colour face covering the whole cluster. Text keycaps without
+  VS16 keep their text base. An emoji followed by a mark no colour face
+  has keeps its colour. When no eligible face covers the cluster, fallback
+  still chooses per codepoint. (#5)
+
+- **Attached marks are drawn on their letter, not one letter to the right.**
+  In left-to-right text a mark placed by GPOS kept the base's advance in its
+  offset: Hindi in fonts that attach their vowel signs, Thai, and any accent
+  with no precomposed letter (x + U+0323) were wrong. Positioning now reads
+  GDEF and follows the OpenType model: a mark's base is the nearest non-mark,
+  a later attachment replaces an earlier one, marks take no width (Indic
+  keeps its spacing marks), lookups run in LookupList order with their flags
+  honoured (kerning across vowel marks in Hebrew and Arabic), and `abvm`,
+  `blwm` and `dist` are applied. Text without marks is unchanged. Fonts with
+  no GDEF glyph classes keep the old behaviour.
+- **One letter with thousands of combining marks shapes in linear time.**
+  GPOS mark-to-base and mark-to-ligature attachment scanned back to the base,
+  and summed the advances forward again, for every mark: quadratic, about 3 s
+  for a 32 KB "zalgo" string. Each mark now reuses the previous mark's scan
+  (8,000 marks: 923 ms to 10 ms). Glyph positions are unchanged.
+- **A line may break after an emoji or ligature of several codepoints.** The
+  break opportunity after a glyph was looked up at "its codepoint + 1", which
+  is inside a ZWJ sequence, a skin-toned emoji or a flag, so the break was
+  missed and lines of emoji wrapped early. It is now asked at the next
+  glyph's codepoint. The same fix stops a break inside a ligature ("->"
+  allows one after the hyphen) from counting as a break after it.
+- **A word wider than the line is cut on a character boundary.** The forced
+  cut fell before whichever glyph overflowed, so it could land inside a
+  character ("नमस्|ते") or leave combining marks at the start of a line. It
+  now steps back to the last grapheme cluster boundary and never splits
+  glyphs that share a `cluster`; a single character wider than the line
+  stays whole and overflows.
+- **A long word after a short one no longer overflows the line.** After a
+  soft wrap, the start of the long word carried down could already be too
+  wide with the next glyph, and nothing re-checked it. The width check now
+  repeats until the glyph fits or no legal cut is left.
+- **`measure_text` and `measure_text_cached` agree with `layout_paragraph`
+  for complex scripts.** They shaped without splitting by script, so Arabic
+  was measured unjoined and Indic text without its features ("مرحبا بالعالم"
+  measured 105 px at 16 px but laid out at 78). All three now shape the same
+  runs, from one shared splitter.
+
 ## 1.6.0 — 2026-12-16
 
 ### Added

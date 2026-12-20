@@ -1,4 +1,4 @@
-# runa API reference (v1.6.0)
+# runa API reference (v1.7.0)
 
 Pure-Odin text engine — parse, shape, line-break, raster, atlas.
 Public API lives in three layers: the **facade** in `runa.odin`,

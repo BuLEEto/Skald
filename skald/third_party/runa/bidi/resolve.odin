@@ -145,6 +145,11 @@ resolve_levels :: proc(text: string, base_dir: Direction, allocator := context.a
 			break
 		}
 	}
+	// UAX #9 5.2: a kept boundary neutral has the level of the character
+	// before it, or it would split the run it sits in.
+	for k in 0..<cp_count {
+		if classes[k] == .BN { levels[k] = levels[k - 1] if k > 0 else base_level }
+	}
 	return
 }
 

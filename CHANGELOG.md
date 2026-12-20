@@ -24,14 +24,17 @@ bug fixes bump the patch.
 
 ### Fixed
 
+- **A hand-written loop can be closed again.** With `window_pump` and
+  `for !w.should_close`, the close button and quit requests were recorded but
+  never set `should_close` (since rc12). Apps on `skald.run` were unaffected.
 - **`select` marks one row when two options share a label.** Both were shown
   as selected; it is now the first match, or the one `selected_index` names.
-- **Refreshed the vendored `runa` to 1.6.0.** Indic text (Devanagari, Bengali,
-  Tamil and the rest): glyphs keep their text positions after conjuncts and
-  reorders, a left-side vowel sign no longer draws before the preceding space,
-  and a joiner inside a conjunct no longer drops the next letter. These showed
-  when one font covered both the Indic text and the spaces. Also brings COLRv1
-  transform paints and atlas dirty snapshots (not yet used by Skald). Vendored
+- **Refreshed the vendored `runa` to 1.7.0.** Combining marks and vowel signs
+  sit on their letter (Hindi, Thai, accents), a letter and its mark come from
+  one font when a fallback covers both, and a joiner inside a right-to-left
+  word no longer swaps its halves. Indic glyphs keep their text positions
+  after conjuncts and reorders. A line can break after an emoji or ligature,
+  and a word wider than the line is cut on a character boundary. Vendored
   byte-identical to upstream, no local patches.
 - **The caret and hard line breaks respect whole characters.** A click or
   Up/Down could put the caret inside an emoji sequence (❤️, a skin-toned emoji,

@@ -22,6 +22,7 @@ import "base:runtime"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
+import "core:unicode/utf8"
 
 // Grapheme_Cluster_Break values per UAX #29. `Other` is the default
 // for unassigned codepoints.
@@ -362,14 +363,14 @@ grapheme_iter_next :: proc(it: ^Grapheme_Iter) -> (lo, hi: int, ok: bool) {
 
 	lo = it.byte_pos
 	s := it.text[it.byte_pos:]
-	cur_r, cur_sz := utf8_decode(s)
+	cur_r, cur_sz := utf8.decode_rune_in_string(s)
 	cur := gcb_class(cur_r)
 	cur_incb := incb_class(cur_r)
 	gb_advance(&state, cur, cur_incb)
 	pos := lo + cur_sz
 
 	for pos < len(it.text) {
-		next_r, next_sz := utf8_decode(it.text[pos:])
+		next_r, next_sz := utf8.decode_rune_in_string(it.text[pos:])
 		next := gcb_class(next_r)
 		next_incb := incb_class(next_r)
 		if is_grapheme_boundary(cur, next, next_incb, &state) { break }

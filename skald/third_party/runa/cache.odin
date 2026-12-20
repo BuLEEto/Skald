@@ -24,7 +24,6 @@ package runa
 // memory grows without bound.
 
 import "core:mem"
-import "core:unicode/utf8"
 
 import "parse"
 import "shape"
@@ -77,6 +76,8 @@ Shape_Key :: struct {
 	text:      string,                // interned by the cache on insert
 	features:  bit_set[Feature],      // deprecated disable set — own slot
 	feat_hash: u64,                   // hash of the Feature_Setting list — own slot
+	script:    parse.Tag,             // shaping differs by script and language
+	language:  parse.Tag,
 }
 
 @(private)
@@ -156,7 +157,7 @@ cache_set_capacity :: proc(c: ^Cache, max_entries: int) {
 shape_text_cached :: proc(font: ^Font, text: string, size: f32, c: ^Cache, script_tag: parse.Tag = parse.LATN_SCRIPT, language_tag: parse.Tag = parse.DFLT_LANG, disable_features: bit_set[Feature] = {}, features: []Feature_Setting = nil) -> []Shaped_Glyph {
 	axis_hash := hash_axis_values(font._axis_values)
 	feat_hash := hash_features(features)
-	key := Shape_Key{font_ptr = font, size = size, axis_hash = axis_hash, text = text, features = disable_features, feat_hash = feat_hash}
+	key := Shape_Key{font_ptr = font, size = size, axis_hash = axis_hash, text = text, features = disable_features, feat_hash = feat_hash, script = script_tag, language = language_tag}
 
 	if slot_idx, ok := c.index[key]; ok && slot_idx != 0 {
 		lru_move_to_head(c, slot_idx)
@@ -174,7 +175,7 @@ shape_text_cached :: proc(font: ^Font, text: string, size: f32, c: ^Cache, scrip
 
 	// Clone the text so the caller's buffer can vary.
 	owned_text := strings_clone(text, c.allocator)
-	stored_key := Shape_Key{font_ptr = font, size = size, axis_hash = axis_hash, text = owned_text, features = disable_features, feat_hash = feat_hash}
+	stored_key := Shape_Key{font_ptr = font, size = size, axis_hash = axis_hash, text = owned_text, features = disable_features, feat_hash = feat_hash, script = script_tag, language = language_tag}
 
 	buf := make([dynamic]Shaped_Glyph, 0, max(8, len(text)), c.allocator)
 	shape_into(font, owned_text, size, &buf, script_tag, language_tag, disable_features, features)
@@ -199,26 +200,10 @@ shape_text_cached :: proc(font: ^Font, text: string, size: f32, c: ^Cache, scrip
 // hits do not allocate.
 measure_text_cached :: proc(text: string, opts: Paragraph_Opts, c: ^Cache) -> (width, height: f32) {
 	if len(opts.fonts) == 0 || opts.size <= 0 { return 0, 0 }
-	// For multi-font runs, walk codepoints once to find the picks.
-	// Use the decoder's actual byte advance (not `utf8_byte_len(r)`,
-	// which derives length from the rune VALUE and over-counts for
-	// invalid UTF-8 input — see the same fix in `layout_paragraph`).
-	byte_off := 0
-	cur_font: ^Font
-	run_start := 0
-	for byte_off < len(text) {
-		r, byte_len := utf8.decode_rune_in_string(text[byte_off:])
-		picked := pick_font_for_rune(opts.fonts, r)
-		if picked != cur_font && cur_font != nil {
-			gs := shape_text_cached(cur_font, text[run_start:byte_off], opts.size, c, disable_features = opts.disable_features, features = opts.features)
-			for sg in gs { width += sg.x_advance }
-			run_start = byte_off
-		}
-		cur_font = picked
-		byte_off += byte_len
-	}
-	if cur_font != nil {
-		gs := shape_text_cached(cur_font, text[run_start:byte_off], opts.size, c, disable_features = opts.disable_features, features = opts.features)
+	// The same runs as layout_paragraph (font AND script): see
+	// `split_font_runs`.
+	for run in split_font_runs(opts.fonts, text, context.temp_allocator) {
+		gs := shape_text_cached(run.font, text[run.text_start:run.text_end], opts.size, c, opentype_script_tag(run.script), disable_features = opts.disable_features, features = opts.features)
 		for sg in gs { width += sg.x_advance }
 	}
 
@@ -343,6 +328,7 @@ shape_into :: proc(font: ^Font, text: string, size: f32, out: ^[dynamic]Shaped_G
 		hmtx         = &font._hmtx,
 		gsub         = &font._gsub if font._has_gsub else nil,
 		gpos         = &font._gpos if font._has_gpos else nil,
+		gdef         = &font._gdef if font._has_gdef else nil,
 		hvar         = &font._hvar if font._has_hvar else nil,
 		axis_values  = font._axis_values,
 		units_per_em = font.units_per_em,
