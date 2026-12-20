@@ -678,6 +678,8 @@ window_pump :: proc(w: ^Window) {
 	for sdl3.PollEvent(&e) {
 		window_apply_event(w, e)
 	}
+	// A hand-written loop has no run loop to resolve the close request.
+	if w.close_requested { w.should_close = true }
 }
 
 // windows_pump is the multi-window variant of `window_pump`. It resets
