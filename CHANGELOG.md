@@ -6,6 +6,8 @@ bug fixes bump the patch.
 
 ## Unreleased
 
+## 1.0.0-rc18 — 2026-12-20
+
 ### Added
 
 - **`App.on_start`.** An optional `proc() -> Msg` sent once, right after the
