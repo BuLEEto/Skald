@@ -1339,6 +1339,25 @@ case File_Loaded:
 `cmd_open_file_dialog` / `cmd_save_file_dialog`. See
 `examples/14_file_viewer` for a full read+display flow.
 
+### Load data at launch, after the window shows
+
+`App.on_start` returns a `Msg` the run loop sends once, right after the
+first frame. Answer it in `update` with the commands that load your data;
+each result arrives as its own `Msg`, so the UI fills in as they land.
+
+```odin
+skald.run(skald.App(State, Msg){
+    // ...
+    on_start = proc() -> Msg { return Start{} },
+})
+
+case Start:
+    return out, skald.cmd_batch(
+        skald.cmd_read_file(settings_path, settings_loaded),
+        skald.cmd_read_file(history_path, history_loaded),
+    )
+```
+
 ### Run a blocking library on a background thread
 
 Skald's nbio integration covers file I/O. Anything else that blocks —

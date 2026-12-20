@@ -8,6 +8,10 @@ bug fixes bump the patch.
 
 ### Added
 
+- **`App.on_start`.** An optional `proc() -> Msg` sent once, right after the
+  first frame is drawn. Answer it in `update` with `cmd_read_file`,
+  `cmd_thread` or a `cmd_batch` to load data at launch with the window
+  already on screen. (#29)
 - **`collapsible(..., header_bg, header_fg)`.** A background band for the header
   and a colour for its title and chevron. Hover and focus show as shades of the
   band. Defaults are unchanged.

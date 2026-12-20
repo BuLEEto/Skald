@@ -146,6 +146,11 @@ App :: struct($State, $Msg: typeid) {
 	// window becomes unclosable. Secondary windows are unaffected — they
 	// close as usual (use `cmd_open_window`'s on_close for those).
 	on_close_request: proc() -> Msg,
+
+	// on_start fires once, right after the first frame is drawn. Answer
+	// its Msg in `update` with the commands that load your data, so the
+	// window is on screen before any of that work begins. nil = off.
+	on_start: proc() -> Msg,
 }
 
 // Window_State captures everything needed to restore a window's
@@ -578,6 +583,8 @@ run :: proc(app: App($State, $Msg)) {
 
 	msgs: [dynamic]Msg
 	defer delete(msgs)
+	// Queued before the loop: the first pass draws, then update sees it.
+	if app.on_start != nil { append(&msgs, app.on_start()) }
 
 	// pending holds delayed msgs that cmd_delay queued. They get
 	// released into `msgs` each frame once their deadline passes. Heap-
