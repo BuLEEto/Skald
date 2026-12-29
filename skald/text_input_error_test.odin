@@ -155,3 +155,41 @@ collapsible_header_colours :: proc(t: ^testing.T) {
 	testing.expect_value(t, band, BAND)
 	testing.expect_value(t, title, INK)
 }
+
+// Ctrl+Z undoes, Ctrl+Shift+Z redoes; on a Mac the key is Cmd.
+@(test)
+text_input_shift_z_redoes :: proc(t: ^testing.T) {
+	ws: Widget_Store
+	widget_store_init(&ws)
+	defer widget_store_destroy(&ws)
+	th := theme_dark()
+	lb := labels_en()
+	input: Input
+	msgs: [dynamic]TI_Msg
+	defer delete(msgs)
+
+	id := hash_id("ti-redo")
+	cmd := Modifier.Super when ODIN_OS == .Darwin else Modifier.Ctrl
+	frame :: proc(ws: ^Widget_Store, th: ^Theme, lb: ^Labels, input: ^Input, msgs: ^[dynamic]TI_Msg,
+	              id: Widget_ID, value: string) -> string {
+		widget_store_begin_frame(ws, input^)
+		ctx := Ctx(TI_Msg){theme = th, labels = lb, widgets = ws, input = input, msgs = msgs}
+		_, out, _ := _text_input_impl(&ctx, value, id = id, width = 200)
+		input^ = {}
+		return out
+	}
+
+	_ = frame(&ws, &th, &lb, &input, &msgs, id, "")
+	ws.focused_id = id
+	input.text = "a"
+	v := frame(&ws, &th, &lb, &input, &msgs, id, "")
+	testing.expect_value(t, v, "a")
+
+	input.keys_pressed = {.Z}; input.modifiers = {cmd}
+	v = frame(&ws, &th, &lb, &input, &msgs, id, v)
+	testing.expect_value(t, v, "")
+
+	input.keys_pressed = {.Z}; input.modifiers = {cmd, .Shift}
+	v = frame(&ws, &th, &lb, &input, &msgs, id, v)
+	testing.expect_value(t, v, "a")
+}

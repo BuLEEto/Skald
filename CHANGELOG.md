@@ -12,6 +12,18 @@ bug fixes bump the patch.
   closed, Up and Down pick the previous or next option and stop at the ends,
   as native dropdowns do. Space and Enter still open the list. Thanks to
   Brandon Crowe, whose Skald fork had this first.
+- **`text_input` takes Cmd on macOS.** Cmd+Z, A, C, X and V work in a text
+  field on a Mac, alongside Ctrl. Also from Brandon Crowe's fork.
+
+### Changed
+
+- **Ctrl+Shift+Z redoes in `text_input`** (Cmd+Shift+Z on a Mac). It used to
+  undo. Ctrl+Y still redoes.
+
+### Fixed
+
+- **Undo and redo no longer leak.** Each undo or redo in a text field left the
+  restored text allocated.
 
 ## 1.0.0-rc18 — 2026-12-20
 

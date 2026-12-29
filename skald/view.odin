@@ -4437,7 +4437,9 @@ _text_input_impl :: proc(
 		}
 
 		keys := ctx.input.keys_pressed
-		ctrl := .Ctrl in ctx.input.modifiers
+		// Cmd is the command key on a Mac: Cmd+Z / A / C / X / V.
+		ctrl := .Ctrl in ctx.input.modifiers ||
+		        (ODIN_OS == .Darwin && .Super in ctx.input.modifiers)
 		shift := .Shift in ctx.input.modifiers
 
 		// Selection-replacing helper: if a selection exists, drop it from
@@ -4455,7 +4457,7 @@ _text_input_impl :: proc(
 		// typed characters replaces the buffer wholesale; the typed
 		// chars are discarded rather than applied on top of the
 		// restored snapshot, which matches every other editor.
-		if ctrl && .Z in keys {
+		if ctrl && .Z in keys && !shift {
 			if t, c, a, ok := undo_undo(st.undo, new_value, cursor, anchor); ok {
 				cloned, _ := strings.clone(t, context.temp_allocator)
 				new_value = cloned
@@ -4463,7 +4465,7 @@ _text_input_impl :: proc(
 				anchor    = a
 				handled_history = true
 			}
-		} else if ctrl && .Y in keys {
+		} else if ctrl && (.Y in keys || .Z in keys) {
 			if t, c, a, ok := undo_redo(st.undo, new_value, cursor, anchor); ok {
 				cloned, _ := strings.clone(t, context.temp_allocator)
 				new_value = cloned
