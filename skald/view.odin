@@ -6727,6 +6727,15 @@ _select_impl :: proc(
 		keys := ctx.input.keys_pressed
 		if .Space in keys || .Enter in keys { st.open = !st.open }
 		if .Escape in keys                  { st.open = false   }
+		// Closed: Up / Down step to the previous / next option, stopping
+		// at the ends, as native dropdowns do.
+		if !st.open && len(options) > 0 && (.Up in keys || .Down in keys) {
+			current := _selected_option(options, value, selected_index)
+			next := current
+			if .Down in keys { next = 0 if current < 0 else min(current + 1, len(options) - 1) }
+			if .Up in keys   { next = len(options) - 1 if current < 0 else max(current - 1, 0) }
+			if next != current && next < len(option_msgs) { send(ctx, option_msgs[next]) }
+		}
 	}
 
 	// On the frame the menu opens, pre-scroll a long list so the current

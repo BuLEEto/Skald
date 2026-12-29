@@ -264,3 +264,46 @@ selected_option_tells_same_named_options_apart :: proc(t: ^testing.T) {
 	testing.expect_value(t, _selected_option(opts, "Lime", 9), 1)  // out of range
 	testing.expect_value(t, _selected_option(opts, "Kiwi", 0), -1)
 }
+
+// A focused, closed select steps through its options with Up / Down and
+// stops at the ends; once open, the keys leave the value alone.
+@(test)
+select_steps_with_up_and_down_while_closed :: proc(t: ^testing.T) {
+	f: CB_Fixture
+	widget_store_init(&f.ws)
+	defer widget_store_destroy(&f.ws)
+	f.th = theme_dark()
+	f.lb = labels_en()
+	defer delete(f.msgs)
+
+	id       := hash_id("cb-select-keys")
+	options  := []string{"Lime", "Pear", "Lime"}
+	opt_msgs := []CB_Msg{0, 1, 2}
+
+	step :: proc(f: ^CB_Fixture, id: Widget_ID, key: Key, value: string, index: int,
+	             options: []string, opt_msgs: []CB_Msg) {
+		f.input = Input{}
+		f.input.keys_pressed = {key}
+		ctx := cb_begin_frame(f)
+		cb_stamp_rect(f, id, cb_trigger, .Select)
+		_ = _select_impl(&ctx, value, options, opt_msgs, id = id, width = 220, selected_index = index)
+	}
+
+	{
+		ctx := cb_begin_frame(&f)
+		_ = _select_impl(&ctx, "Pear", options, opt_msgs, id = id, width = 220)
+	}
+	f.ws.focused_id = id
+
+	step(&f, id, .Down, "Pear", 1, options, opt_msgs)
+	testing.expect(t, len(f.msgs) == 1 && f.msgs[0] == 2, "Down picks the next option")
+	step(&f, id, .Up, "Pear", 1, options, opt_msgs)
+	testing.expect(t, len(f.msgs) == 2 && f.msgs[1] == 0, "Up picks the previous one")
+	// Same-named options: the index says which one is current.
+	step(&f, id, .Down, "Lime", 2, options, opt_msgs)
+	testing.expect_value(t, len(f.msgs), 2)
+	step(&f, id, .Enter, "Lime", 0, options, opt_msgs)
+	testing.expect(t, f.ws.states[id].open, "Enter opens it")
+	step(&f, id, .Down, "Lime", 0, options, opt_msgs)
+	testing.expect_value(t, len(f.msgs), 2)
+}

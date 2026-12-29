@@ -6,6 +6,13 @@ bug fixes bump the patch.
 
 ## Unreleased
 
+### Added
+
+- **A closed `select` steps with Up / Down.** With the dropdown focused and
+  closed, Up and Down pick the previous or next option and stop at the ends,
+  as native dropdowns do. Space and Enter still open the list. Thanks to
+  Brandon Crowe, whose Skald fork had this first.
+
 ## 1.0.0-rc18 — 2026-12-20
 
 ### Added
