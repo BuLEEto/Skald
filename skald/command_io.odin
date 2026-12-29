@@ -77,6 +77,9 @@ home_dir_or_empty :: proc() -> string {
 File_Dialog_Result :: struct {
 	path:      string,
 	cancelled: bool,
+	// With `allow_many`: every file chosen. The slice and each string
+	// are the handler's to free, and `path` stays empty.
+	paths:     []string,
 }
 
 // File_Filter describes one entry in the dialog's filter picker.
@@ -169,10 +172,14 @@ cmd_write_file :: proc(
 // (the default) falls back to the user's home directory — apps that
 // remember the last-used location should pass it here for the
 // "open where I left off" UX.
+//
+// `allow_many` lets the user pick several files; they arrive in
+// `result.paths` in place of `result.path`.
 cmd_open_file_dialog :: proc(
 	filters:          []File_Filter,
 	on_result:        proc(File_Dialog_Result) -> $Msg,
 	default_location: string = "",
+	allow_many:       bool = false,
 ) -> Command(Msg) {
 	op := new(Async_Op(Msg), context.temp_allocator)
 	op^ = Async_File_Dialog(Msg){
@@ -180,6 +187,7 @@ cmd_open_file_dialog :: proc(
 		filters          = filters,
 		on_result        = on_result,
 		default_location = default_location,
+		allow_many       = allow_many,
 	}
 	return Command(Msg){kind = .Async, async = op}
 }
@@ -274,6 +282,7 @@ Async_File_Dialog :: struct($Msg: typeid) {
 	filters:          []File_Filter,
 	on_result:        proc(File_Dialog_Result) -> Msg,
 	default_location: string,
+	allow_many:       bool, // Open only
 }
 
 // Read_Slot holds one outstanding read. The runtime allocates it on
@@ -350,6 +359,8 @@ Dialog_Pending :: struct {
 	done:      bool,
 	cancelled: bool,
 	path:      string,
+	many:      bool,     // collect every chosen file into `paths`
+	paths:     []string,
 	allocator: runtime.Allocator, // the app's, so the handler can delete `path`
 }
 
@@ -399,6 +410,8 @@ io_state_destroy :: proc(s: ^Io_State($Msg)) {
 	for slot in s.dialogs {
 		dialog_slot_free_filters(slot)
 		delete(slot.pending.path)
+		for path in slot.pending.paths { delete(path) }
+		delete(slot.pending.paths)
 		free(slot)
 	}
 	delete(s.dialogs)
@@ -504,6 +517,7 @@ process_async :: proc(
 		}
 
 		slot.pending.allocator = context.allocator
+		slot.pending.many      = v.kind == .Open && v.allow_many
 		append(&io.dialogs, slot)
 
 		// `default_location` goes over to SDL as a cstring. If the app
@@ -533,7 +547,7 @@ process_async :: proc(
 				filters          = filters_ptr,
 				nfilters         = c.int(n),
 				default_location = slot.default_location,
-				allow_many       = false,
+				allow_many       = slot.pending.many,
 			)
 		case .Save:
 			sdl3.ShowSaveFileDialog(
@@ -574,6 +588,13 @@ on_file_dialog_chosen :: proc "c" (
 	p := cast(^Dialog_Pending) userdata
 	if filelist == nil || filelist[0] == nil {
 		p.cancelled = true
+	} else if p.many {
+		n := 0
+		for filelist[n] != nil { n += 1 }
+		p.paths = make([]string, n, p.allocator)
+		for i in 0 ..< n {
+			p.paths[i], _ = strings.clone(string(filelist[i]), p.allocator)
+		}
 	} else {
 		cloned, _ := strings.clone(string(filelist[0]), p.allocator)
 		p.path = cloned
@@ -741,10 +762,11 @@ drain_io :: proc(
 		result := File_Dialog_Result{
 			path      = slot.pending.path,
 			cancelled = slot.pending.cancelled,
+			paths     = slot.pending.paths,
 		}
 		append(msgs, slot.on_result(result))
 
-		// The handler owns `result.path` — we don't free it here.
+		// The handler owns `result.path` / `paths` — we don't free them here.
 		// Everything else (filter bookkeeping, slot itself) is ours.
 		dialog_slot_free_filters(slot)
 		free(slot)

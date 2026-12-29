@@ -196,7 +196,7 @@ Kinds:
 - `cmd_batch(cmds...)` — bundle several commands.
 - `cmd_read_file(path, on_result)` — async read via `core:nbio`.
 - `cmd_write_file(path, bytes, on_result)` — async write via `core:nbio`.
-- `cmd_open_file_dialog(filters, on_result)` — native Open picker (SDL3).
+- `cmd_open_file_dialog(filters, on_result)` — native Open picker (SDL3); `allow_many = true` returns several files in `paths`.
 - `cmd_save_file_dialog(filters, on_result)` — native Save picker (SDL3).
 - `cmd_thread(payload, work)` / `cmd_thread_simple(work)` — run a sync
   proc on a dedicated worker thread, deliver its return value as a

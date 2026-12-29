@@ -80,3 +80,27 @@ empty_file_read_completes_successfully :: proc(t: ^testing.T) {
 	testing.expect_value(t, msgs[0].path, path)
 	testing.expect_value(t, len(io.reads), 0)
 }
+
+// The picker's callback: one file goes to `path`; with `many`, every file
+// goes to `paths` and `path` stays empty.
+@(test)
+file_dialog_callback_collects_many :: proc(t: ^testing.T) {
+	list := [?]cstring{"/tmp/a.txt", "/tmp/b.txt", nil}
+
+	one := Dialog_Pending{allocator = context.allocator}
+	on_file_dialog_chosen(&one, raw_data(list[:]), 0)
+	defer delete(one.path)
+	testing.expect_value(t, one.path, "/tmp/a.txt")
+	testing.expect_value(t, len(one.paths), 0)
+
+	many := Dialog_Pending{allocator = context.allocator, many = true}
+	on_file_dialog_chosen(&many, raw_data(list[:]), 0)
+	defer { for p in many.paths { delete(p) }; delete(many.paths) }
+	testing.expect_value(t, many.path, "")
+	testing.expect(t, len(many.paths) == 2 && many.paths[1] == "/tmp/b.txt", "both files collected")
+
+	none := Dialog_Pending{allocator = context.allocator, many = true}
+	empty := [?]cstring{nil}
+	on_file_dialog_chosen(&none, raw_data(empty[:]), 0)
+	testing.expect(t, none.cancelled && none.done, "an empty list is a cancel")
+}

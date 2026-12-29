@@ -29,6 +29,9 @@ bug fixes bump the patch.
 - **`dialog(..., on_confirm)`.** Enter sends it, as if the primary button
   were clicked. Skipped when the focused widget uses Enter itself (a button,
   a select, a multi-line field). Also from Brandon Crowe's fork.
+- **`cmd_open_file_dialog(..., allow_many = true)`.** The user can pick
+  several files; they arrive in `File_Dialog_Result.paths`, which the handler
+  owns like `path`. Idea from Brandon Crowe's fork.
 
 ### Changed
 
