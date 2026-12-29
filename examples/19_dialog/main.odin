@@ -125,6 +125,7 @@ on_remember :: proc(v: bool)   -> Msg { return Remember_Toggled(v) }
 
 on_cancel_delete  :: proc() -> Msg { return Cancel_Delete{} }
 on_cancel_signin  :: proc() -> Msg { return Cancel_Signin{} }
+on_submit_signin  :: proc() -> Msg { return Submit_Signin{} }
 
 view :: proc(s: State, ctx: ^skald.Ctx(Msg)) -> skald.View {
 	th := ctx.theme
@@ -209,6 +210,7 @@ view :: proc(s: State, ctx: ^skald.Ctx(Msg)) -> skald.View {
 		skald.dialog(ctx,
 			open       = s.signin_open,
 			on_dismiss = on_cancel_signin,
+			on_confirm = on_submit_signin, // Enter submits
 			content    = skald.col(
 				skald.text("Sign in",
 					th.color.fg, th.font.size_lg),

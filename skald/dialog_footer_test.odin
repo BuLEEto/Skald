@@ -131,3 +131,35 @@ dialog_without_footer_is_unchanged :: proc(t: ^testing.T) {
 	testing.expect(t, ok, "dialog must return a View_Dialog")
 	testing.expect(t, vd.measure == nil, "no footer -> no measure indirection (unchanged path)")
 }
+
+// Enter sends on_confirm, unless the focused widget uses Enter itself.
+@(test)
+dialog_enter_confirms_unless_the_focus_takes_it :: proc(t: ^testing.T) {
+	f: DF_Fixture
+	widget_store_init(&f.ws)
+	defer widget_store_destroy(&f.ws)
+	f.th = theme_dark()
+	f.lb = labels_en()
+	defer delete(f.msgs)
+
+	frame :: proc(f: ^DF_Fixture, focus: Widget_ID, kind: Widget_Kind) {
+		f.input = Input{}
+		f.input.keys_pressed = {.Enter}
+		ctx := df_ctx(f)
+		if focus != 0 {
+			f.ws.states[focus] = Widget_State{kind = kind, last_rect = {10, 10, 80, 30}, last_frame = f.ws.frame}
+		}
+		f.ws.focused_id = focus
+		_ = dialog(&ctx, true, View(View_Spacer{}), df_dismiss,
+			on_confirm = proc() -> DF_Msg { return 7 })
+	}
+
+	frame(&f, 0, .None)
+	testing.expect_value(t, len(f.msgs), 0) // the Enter that opened it
+	frame(&f, hash_id("df-field"), .Text_Input)
+	testing.expect(t, len(f.msgs) == 1 && f.msgs[0] == 7, "Enter in a field confirms")
+	frame(&f, hash_id("df-button"), .Button)
+	testing.expect_value(t, len(f.msgs), 1)
+	frame(&f, 0, .None)
+	testing.expect_value(t, len(f.msgs), 2)
+}

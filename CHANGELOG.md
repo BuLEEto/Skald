@@ -26,6 +26,9 @@ bug fixes bump the patch.
 - **Pointer shapes on built-in widgets.** An I-beam over `text_input`,
   `number_input`, `combobox` and selectable text; resize arrows over a
   `split` divider and a table's column edges. Idea from Brandon Crowe's fork.
+- **`dialog(..., on_confirm)`.** Enter sends it, as if the primary button
+  were clicked. Skipped when the focused widget uses Enter itself (a button,
+  a select, a multi-line field). Also from Brandon Crowe's fork.
 
 ### Changed
 

@@ -785,7 +785,8 @@ text_input(ctx, value: string, on_change: proc(new: string) -> Msg,
 Editable text field. Single-line by default; set `multiline = true`
 for a text area (and `wrap = true` if you want soft-wrap). Built-in:
 selection, clipboard (Ctrl+C/X/V), Ctrl-A select all, undo/redo
-(Ctrl+Z/Y), cursor navigation, IME.
+(Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z), cursor navigation, IME. On macOS
+Cmd works in place of Ctrl.
 
 For a multiline field, set `max_lines > 0` to auto-grow: the box rests
 at `min_lines` rows and grows with the newline count up to `max_lines`,
@@ -876,6 +877,9 @@ an in-memory list with no Enter behaviour, use `text_input` with
 `clear_button = true, escape_clears = true` directly — same
 affordances, no `on_submit` requirement.
 
+The field consumes the Enter it submits on, so a `dialog`'s
+`on_confirm` does not also fire.
+
 ### chat_input
 
 ```odin
@@ -965,6 +969,8 @@ select(ctx, value: string, options: []string,
 Dropdown. `value` is the currently chosen string (matched exactly
 against `options`). Opens a popover of clickable rows. Use when the
 option list is short enough that scanning is faster than typing.
+With the dropdown focused and closed, Up / Down step to the previous
+or next option; Space / Enter open the list.
 Default placeholder comes from `ctx.labels.select_placeholder`
 ("Select…" in English).
 
@@ -1614,12 +1620,17 @@ dialog(ctx, open: bool, content: View,
        on_dismiss: proc() -> Msg,
        initial_focus: Widget_ID = 0,
        width = 0, max_width = 480, padding = 0,
-       bg = {}, border = {}, scrim = {})
+       bg = {}, border = {}, scrim = {},
+       on_confirm: proc() -> Msg = nil)
 ```
 
 Modal dialog with a full-frame scrim. The scrim swallows clicks but
 **does not dismiss** — Esc and explicit buttons are the only ways
 out. `on_dismiss` fires on Esc.
+
+`on_confirm` makes Enter act as the primary button. It is skipped when
+the focused widget uses Enter itself (a button, a select, a multi-line
+field).
 
 On open the dialog snapshots whatever widget held focus; on close it
 restores that focus. `initial_focus` (when non-zero) seeds focus to

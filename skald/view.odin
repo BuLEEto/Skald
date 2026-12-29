@@ -4562,6 +4562,8 @@ _text_input_impl :: proc(
 		// `on_submit` if the caller opted in; otherwise Enter is left
 		// untouched so a form's primary button can still act on it.
 		if multiline && .Enter in keys && !ctrl {
+			// The line break is this field's; a dialog's on_confirm must not see it.
+			ctx.input.keys_pressed -= {.Enter}
 			had_selection := has_selection(anchor, cursor)
 			new_value, cursor = drop_selection(new_value, anchor, cursor)
 			over_cap := max_chars > 0 &&
@@ -5200,6 +5202,8 @@ search_field :: proc(
 	// fire on an uneditable value, which reads as a bug.
 	if !disabled && widget_has_focus(ctx, id) && .Enter in ctx.input.keys_pressed {
 		send(ctx, on_submit())
+		// Handled here; a dialog's on_confirm must not fire on it too.
+		ctx.input.keys_pressed -= {.Enter}
 	}
 
 	// Default the placeholder to the localized "Search…" if the caller
@@ -10474,6 +10478,10 @@ drop_target :: proc(
 // bottom on a small screen. Put the controls the user must always reach
 // (Cancel/Save, a template picker) in `footer`; leave it nil for a
 // plain dialog that sizes to its content.
+//
+// `on_confirm` makes Enter act as the dialog's primary button. It is
+// skipped when the focused widget uses Enter itself: a button, a select,
+// a multi-line field, a field with its own `on_submit`.
 dialog :: proc(
 	ctx:           ^Ctx($Msg),
 	open:          bool,
@@ -10488,6 +10496,7 @@ dialog :: proc(
 	bg:            Color  = {},
 	border:        Color  = {},
 	scrim:         Color  = {},
+	on_confirm:    proc() -> Msg = nil,
 ) -> View {
 	th := ctx.theme
 
@@ -10520,6 +10529,30 @@ dialog :: proc(
 	// losing typed input is worse than forcing an explicit Cancel.
 	if .Escape in ctx.input.keys_pressed {
 		send(ctx, on_dismiss())
+	}
+
+	// Enter sends `on_confirm` unless the focused widget in the card acts
+	// on Enter itself (a button clicks, a select opens). `content` was built
+	// before this call, so a multi-line field has already taken its Enter.
+	// Not on the opening frame: that Enter may be what opened the dialog.
+	if on_confirm != nil && st.open && .Enter in ctx.input.keys_pressed && ctx.input.modifiers == {} {
+		takes := false
+		mr := ctx.widgets.modal_rect_prev
+		if f, ok := ctx.widgets.states[ctx.widgets.focused_id]; ok && ctx.widgets.focused_id != 0 {
+			centre := [2]f32{f.last_rect.x + f.last_rect.w / 2, f.last_rect.y + f.last_rect.h / 2}
+			if mr.w <= 0 || rect_contains_point(mr, centre) {
+				#partial switch f.kind {
+				case .Button, .Checkbox, .Radio, .Toggle, .Select, .Combobox, .Click_Zone,
+				     .Link, .Tree, .Scroll, .Date_Picker, .Time_Picker, .Color_Picker,
+				     .Emoji_Picker, .Menu_Bar, .Command_Palette:
+					takes = true
+				}
+			}
+		}
+		if !takes {
+			send(ctx, on_confirm())
+			ctx.input.keys_pressed -= {.Enter}
+		}
 	}
 
 	// Closed→open transition: snapshot whatever currently holds focus

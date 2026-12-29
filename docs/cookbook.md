@@ -1236,10 +1236,11 @@ case Palette_Picked:
 ### App-wide accelerator
 
 ```odin
-skald.shortcut(ctx, {.S, {.Ctrl}}, Save_Clicked{})
+skald.shortcut(ctx, {.S, {skald.PRIMARY_MODIFIER}}, Save_Clicked{})
 ```
 
-Put it at the top of `view`. Fires regardless of focus, but is
+`PRIMARY_MODIFIER` is Cmd on macOS and Ctrl elsewhere; write `.Ctrl` to
+bind Ctrl on every platform. Put it at the top of `view`. Fires regardless of focus, but is
 suppressed while a text_input has focus (so typing "S" in a field
 doesn't trigger save).
 
