@@ -193,3 +193,25 @@ text_input_shift_z_redoes :: proc(t: ^testing.T) {
 	v = frame(&ws, &th, &lb, &input, &msgs, id, v)
 	testing.expect_value(t, v, "a")
 }
+
+// The pointer is an I-beam over a text field, not over a disabled one.
+@(test)
+text_input_asks_for_the_text_cursor :: proc(t: ^testing.T) {
+	ws: Widget_Store
+	widget_store_init(&ws)
+	defer widget_store_destroy(&ws)
+	th := theme_dark()
+	lb := labels_en()
+	input := Input{mouse_pos = {50, 16}}
+	msgs: [dynamic]TI_Msg
+	defer delete(msgs)
+
+	id := hash_id("ti-cursor")
+	for disabled in ([]bool{false, true}) {
+		widget_store_begin_frame(&ws, input)
+		ws.states[id] = Widget_State{kind = .Text_Input, last_rect = {0, 0, 200, 32}, last_frame = ws.frame}
+		ctx := Ctx(TI_Msg){theme = &th, labels = &lb, widgets = &ws, input = &input, msgs = &msgs}
+		_, _, _ = _text_input_impl(&ctx, "abc", id = id, width = 200, disabled = disabled)
+		testing.expect_value(t, ws.wants_cursor, Cursor_Shape.Default if disabled else Cursor_Shape.Text)
+	}
+}

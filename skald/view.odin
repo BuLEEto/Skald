@@ -1164,6 +1164,7 @@ text_selectable :: proc(
 	if st.selection_anchor > n { st.selection_anchor = n }
 
 	hovered := widget_hovered(ctx, wid)
+	if hovered || st.mouse_selecting { cursor_request(ctx, .Text) }
 
 	// Mouse press inside our rect → start selection at click position.
 	// Click streak (1/2/3+) drives the action: single = caret, double =
@@ -1473,6 +1474,7 @@ rich_text_selectable :: proc(
 	lines := wrap_rich_text(ctx.renderer, copied, resolved_size, font, max_width)
 
 	hovered := widget_hovered(ctx, wid)
+	if hovered || st.mouse_selecting { cursor_request(ctx, .Text) }
 
 	if hovered && ctx.input.mouse_pressed[.Left] {
 		byte_pos := rich_text_hit_test(ctx.renderer, copied, lines, resolved_size, font,
@@ -1594,6 +1596,7 @@ rich_text_selectable_links :: proc(
 	lines := wrap_rich_text(ctx.renderer, copied, resolved_size, font, max_width)
 
 	hovered := widget_hovered(ctx, wid)
+	if hovered || st.mouse_selecting { cursor_request(ctx, .Text) }
 
 	// Drag threshold for press-vs-drag-vs-link detection. Manhattan
 	// distance — well below where a deliberate drag-to-select would
@@ -4194,6 +4197,7 @@ _text_input_impl :: proc(
 	// so a field that mounted this frame still takes its first click —
 	// the rect is zero, hit-test fails, we fall through.
 	hovered := !disabled && widget_hovered(ctx, id)
+	if hovered { cursor_request(ctx, .Text) }
 
 	// Search-mode embedded clear: reserve a column in the right padding
 	// for a `×` glyph. A press landing there empties the value outright
@@ -7163,6 +7167,7 @@ _combobox_impl :: proc(
 	// Popover geometry (capped at 8 rows for reasonable height).
 	trigger_rect    := st.last_rect
 	trigger_hovered := !disabled && widget_hovered(ctx, id)
+	if trigger_hovered { cursor_request(ctx, .Text) }
 
 	fs    := th.font.size_md
 	pad_x := th.spacing.md
@@ -10840,6 +10845,10 @@ split :: proc(
 	if st.pressed && !ctx.input.mouse_buttons[.Left] {
 		st.pressed = false
 	}
+	// Resize arrows over the divider, kept through a drag.
+	if hover || st.pressed {
+		cursor_request(ctx, .EW_Resize if direction == .Row else .NS_Resize)
+	}
 
 	// While dragging, compute the new first_size and emit on_resize if
 	// it actually changed. Clamp against min_first and the remaining
@@ -11135,6 +11144,7 @@ _number_input_impl :: proc(
 	// placement happens after the draft is seeded so hit-testing runs
 	// against the string that will actually render.
 	mouse_in := !non_interactive && widget_hovered(ctx, base)
+	if mouse_in { cursor_request(ctx, .Text) }
 	if !non_interactive && ctx.input.mouse_pressed[.Left] {
 		if mouse_in {
 			if !focused {
@@ -13318,6 +13328,9 @@ table_full :: proc(
 			}
 			if handle_st.pressed && !ctx.input.mouse_buttons[.Left] {
 				handle_st.pressed = false
+			}
+			if handle_st.pressed || widget_hovered(ctx, handle_id) {
+				cursor_request(ctx, .EW_Resize)
 			}
 			if handle_st.pressed && on_resize != nil {
 				new_w := ctx.input.mouse_pos.x - handle_st.drag_anchor

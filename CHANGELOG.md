@@ -23,6 +23,9 @@ bug fixes bump the patch.
   click. Choosing one of its items sends that item's msg and closes both.
   Their shortcuts are registered and the command palette lists them. One
   level deep. Also from Brandon Crowe's fork.
+- **Pointer shapes on built-in widgets.** An I-beam over `text_input`,
+  `number_input`, `combobox` and selectable text; resize arrows over a
+  `split` divider and a table's column edges. Idea from Brandon Crowe's fork.
 
 ### Changed
 
