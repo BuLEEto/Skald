@@ -14,6 +14,10 @@ bug fixes bump the patch.
   Brandon Crowe, whose Skald fork had this first.
 - **`text_input` takes Cmd on macOS.** Cmd+Z, A, C, X and V work in a text
   field on a Mac, alongside Ctrl. Also from Brandon Crowe's fork.
+- **`PRIMARY_MODIFIER` and Mac key names.** `{.S, {PRIMARY_MODIFIER}}` is
+  Cmd+S on a Mac and Ctrl+S elsewhere. On macOS `shortcut_format` (menu and
+  palette hints) now writes "Shift+Cmd+Z" and "Option" in place of "Super" and
+  "Alt"; `shortcut_format_for` picks the naming. Also from Brandon Crowe's fork.
 
 ### Changed
 

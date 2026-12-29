@@ -59,3 +59,16 @@ key_events_no_modifiers :: proc(t: ^testing.T) {
 	testing.expect_value(t, evs[0].pressed, true)
 	testing.expect(t, evs[0].mods == Modifiers{}, "no modifiers held")
 }
+
+// Chords read the way each platform writes them: "Ctrl+Shift+Z" on Windows
+// and Linux, "Shift+Cmd+Z" on a Mac.
+@(test)
+shortcut_format_names_keys_per_platform :: proc(t: ^testing.T) {
+	testing.expect_value(t, shortcut_format_for({.Z, {.Ctrl, .Shift}}, false), "Ctrl+Shift+Z")
+	testing.expect_value(t, shortcut_format_for({.F4, {.Alt}}, false), "Alt+F4")
+	testing.expect_value(t, shortcut_format_for({.S, {.Super}}, false), "Super+S")
+	testing.expect_value(t, shortcut_format_for({.S, {.Super}}, true), "Cmd+S")
+	testing.expect_value(t, shortcut_format_for({.Z, {.Super, .Shift}}, true), "Shift+Cmd+Z")
+	testing.expect_value(t, shortcut_format_for({.A, {.Ctrl, .Alt, .Shift, .Super}}, true), "Ctrl+Option+Shift+Cmd+A")
+	testing.expect_value(t, shortcut_format({.S, {PRIMARY_MODIFIER}}), "Cmd+S" if ODIN_OS == .Darwin else "Ctrl+S")
+}
