@@ -113,8 +113,7 @@ undo_mark_break :: proc(s: ^Undo_Stack) {
 // triple goes onto `redo` so Ctrl-Y can put it back. Returns ok=false
 // when the undo stack is empty (nothing to revert).
 //
-// The returned `text` is still owned by the stack — callers should
-// clone it rather than stash the pointer.
+// The returned `text` lives in the temp allocator.
 undo_undo :: proc(
 	s: ^Undo_Stack,
 	current_text: string, current_cursor, current_anchor: int,
@@ -133,7 +132,9 @@ undo_undo :: proc(
 	})
 
 	s.last_kind = .Other
-	return entry.text, entry.cursor, entry.anchor, true
+	text, _ = strings.clone(entry.text, context.temp_allocator)
+	delete(entry.text)
+	return text, entry.cursor, entry.anchor, true
 }
 
 // undo_redo is undo_undo's mirror: pop from `redo`, push current onto
@@ -156,5 +157,7 @@ undo_redo :: proc(
 	})
 
 	s.last_kind = .Other
-	return entry.text, entry.cursor, entry.anchor, true
+	text, _ = strings.clone(entry.text, context.temp_allocator)
+	delete(entry.text)
+	return text, entry.cursor, entry.anchor, true
 }
