@@ -18,6 +18,11 @@ bug fixes bump the patch.
   Cmd+S on a Mac and Ctrl+S elsewhere. On macOS `shortcut_format` (menu and
   palette hints) now writes "Shift+Cmd+Z" and "Option" in place of "Super" and
   "Alt"; `shortcut_format_for` picks the naming. Also from Brandon Crowe's fork.
+- **Submenus in `menu_bar`.** Give a `Menu_Item` a `submenu` and its row
+  opens a second menu beside the dropdown (File > Open Recent), on hover or
+  click. Choosing one of its items sends that item's msg and closes both.
+  Their shortcuts are registered and the command palette lists them. One
+  level deep. Also from Brandon Crowe's fork.
 
 ### Changed
 
