@@ -199,16 +199,19 @@ update :: proc(s: State, m: Msg) -> (State, skald.Command(Msg)) {
 
 	case File_Read_Err:
 		out.busy = false
-		return out, cmd_show_toast(&out, string(v), .Danger)
+		cmd := cmd_show_toast(&out, string(v), .Danger)
+		return out, cmd
 
 	case File_Saved_OK:
 		out.busy  = false
 		out.dirty = false
-		return out, cmd_show_toast(&out, fmt.aprintf("Saved %s", base_name(out.path)), .Success)
+		cmd := cmd_show_toast(&out, fmt.tprintf("Saved %s", base_name(out.path)), .Success)
+		return out, cmd
 
 	case File_Saved_Err:
 		out.busy = false
-		return out, cmd_show_toast(&out, string(v), .Danger)
+		cmd := cmd_show_toast(&out, string(v), .Danger)
+		return out, cmd
 
 	case Toast_Closed:
 		out.toast_visible = false
