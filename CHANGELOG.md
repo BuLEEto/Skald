@@ -32,6 +32,11 @@ bug fixes bump the patch.
 - **`cmd_open_file_dialog(..., allow_many = true)`.** The user can pick
   several files; they arrive in `File_Dialog_Result.paths`, which the handler
   owns like `path`. Idea from Brandon Crowe's fork.
+- **`button(..., image, image_size)`.** A picture before the label, or alone
+  when the label is empty. Hover, press, focus and disabled look the same as
+  on a text button. (#30)
+- **`image_load_bytes`.** Registers an encoded image held in memory (a PNG or
+  JPEG from a database or a download) for `image` and `button` to draw. (#31)
 
 ### Changed
 
@@ -42,6 +47,9 @@ bug fixes bump the patch.
 
 - **Undo and redo no longer leak.** Each undo or redo in a text field left the
   restored text allocated.
+- **`examples/23_editor` shows its toasts.** `return out, show(&out)` copied
+  the state out before the call changed it, so the "Saved" and error toasts
+  never appeared. Worth checking your own `update` for the same shape.
 
 ## 1.0.0-rc18 — 2026-12-20
 

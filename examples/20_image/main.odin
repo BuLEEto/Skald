@@ -236,6 +236,18 @@ view :: proc(s: State, ctx: ^skald.Ctx(Msg)) -> skald.View {
 		spacing = th.spacing.lg,
 	)
 
+	// Buttons take a picture too: before the label, or alone. A file path
+	// or a registered name both work.
+	buttons_row := skald.row(
+		skald.text("button(image = ...)", th.color.fg, th.font.size_sm),
+		skald.button(ctx, "Regenerate", on_regen(), image = GENERATED_NAME),
+		skald.button(ctx, "", on_regen(), image = ASSET, image_size = 40,
+			bg = th.color.surface),
+		skald.button(ctx, "Disabled", on_regen(), image = ASSET, disabled = true),
+		spacing     = th.spacing.lg,
+		cross_align = .Center,
+	)
+
 	return skald.col(
 		skald.text("Skald — Images", th.color.fg, th.font.size_xl),
 		skald.spacer(th.spacing.xs),
@@ -250,6 +262,9 @@ view :: proc(s: State, ctx: ^skald.Ctx(Msg)) -> skald.View {
 		skald.spacer(th.spacing.xl),
 
 		pixels_row,
+		skald.spacer(th.spacing.xl),
+
+		buttons_row,
 
 		padding     = th.spacing.xl,
 		cross_align = .Start,
@@ -259,7 +274,7 @@ view :: proc(s: State, ctx: ^skald.Ctx(Msg)) -> skald.View {
 main :: proc() {
 	skald.run(skald.App(State, Msg){
 		title  = "Skald — Images",
-		size   = {1060, 560},
+		size   = {1060, 800},
 		theme  = skald.theme_dark(),
 		init   = init,
 		update = update,

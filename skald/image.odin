@@ -475,6 +475,22 @@ image_load_pixels :: proc(r: ^Renderer, name: string, w, h: u32, rgba: []u8) -> 
 	return image_cache_insert(r, name, w, h, rgba) != nil
 }
 
+// image_load_bytes registers an encoded image held in memory (PNG, JPEG,
+// BMP, GIF, anything stb_image reads) under `name`, for `image(ctx, name)`
+// to draw: a database blob, a download. It decodes and calls
+// `image_load_pixels`, so the same rules apply; `data` is not kept.
+image_load_bytes :: proc(r: ^Renderer, name: string, data: []u8) -> bool {
+	if r == nil || r.device == nil || len(data) == 0 { return false }
+	w, h, ch: c.int
+	pixels := stbi.load_from_memory(raw_data(data), c.int(len(data)), &w, &h, &ch, 4)
+	if pixels == nil {
+		fmt.eprintfln("skald: image_load_bytes(%s): decode failed (%s)", name, stbi.failure_reason())
+		return false
+	}
+	defer stbi.image_free(pixels)
+	return image_load_pixels(r, name, u32(w), u32(h), pixels[:int(w) * int(h) * 4])
+}
+
 // image_is_resident reports whether `name` currently has a GPU texture in
 // the cache. Pure query — it neither loads the image nor refreshes LRU
 // order. Use it before `image()` to skip a blocking on-demand decode for

@@ -1068,6 +1068,11 @@ View_Button :: struct {
 	hover:       bool,
 	pressed:     bool,
 	focused:     bool,
+	// Optional picture before the label (or alone when the label is "").
+	image:       string,
+	image_size:  f32,
+	image_gap:   f32,
+	image_tint:  Color,
 }
 
 // ---- builders ----
@@ -3820,6 +3825,8 @@ button :: proc(
 	text_align: Cross_Align = .Center,
 	overflow:   Text_Overflow = .Visible,
 	disabled:   bool        = false,
+	image:      string      = "",
+	image_size: f32         = 0,
 ) -> View {
 	th := ctx.theme
 
@@ -3900,6 +3907,10 @@ button :: proc(
 		hover       = hovered,
 		pressed     = st.pressed,
 		focused     = focused,
+		image       = image,
+		image_size  = image_size if image_size > 0 else fs + 6,
+		image_gap   = th.spacing.sm if label != "" else 0,
+		image_tint  = {1, 1, 1, 0.4} if disabled else {1, 1, 1, 1},
 	}
 }
 

@@ -202,6 +202,10 @@ view_size :: proc(r: ^Renderer, v: View) -> [2]f32 {
 	case View_Button:
 		tw, lh := measure_text(r, vv.label, vv.font_size)
 		w: f32 = vv.width
+		if vv.image != "" {
+			if w == 0 { w = vv.image_size + vv.image_gap + tw + 2 * vv.padding.x }
+			return {w, max(lh, vv.image_size) + 2 * vv.padding.y}
+		}
 		if w == 0 { w = tw + 2 * vv.padding.x }
 		return {w, lh + 2 * vv.padding.y}
 
@@ -711,9 +715,13 @@ render_view :: proc(r: ^Renderer, v: View, origin: [2]f32, size: [2]f32) {
 		// flex-constrained button — a chat-list row title, say — degrade
 		// gracefully instead of hard-clipping mid-glyph. `.Visible`/`.Clip`
 		// keep the full label; the push_clip below contains any overspill.
+		// The picture, if any, sits before the label; both align as one block.
+		lead: f32 = 0
+		if vv.image != "" { lead = vv.image_size + vv.image_gap }
+
 		label := vv.label
 		if vv.overflow == .Ellipsis {
-			avail := size.x - 2 * vv.padding.x
+			avail := size.x - 2 * vv.padding.x - lead
 			if avail > 0 { label = elide_to_width(r, label, avail, vv.font_size, 0) }
 		}
 
@@ -721,8 +729,14 @@ render_view :: proc(r: ^Renderer, v: View, origin: [2]f32, size: [2]f32) {
 		tx: f32
 		switch vv.text_align {
 		case .Start:    tx = origin.x + vv.padding.x
-		case .End:      tx = origin.x + size.x - tw - vv.padding.x
-		case .Center, .Stretch: tx = origin.x + (size.x - tw) / 2
+		case .End:      tx = origin.x + size.x - tw - lead - vv.padding.x
+		case .Center, .Stretch: tx = origin.x + (size.x - tw - lead) / 2
+		}
+		if vv.image != "" {
+			img := View_Image{path = vv.image, size = {vv.image_size, vv.image_size},
+				fit = .Contain, tint = vv.image_tint}
+			render_view(r, img, {tx, origin.y + (size.y - vv.image_size) / 2}, img.size)
+			tx += lead
 		}
 		ty := origin.y + (size.y - lh) / 2
 		ascent := text_ascent(r, vv.font_size, 0)

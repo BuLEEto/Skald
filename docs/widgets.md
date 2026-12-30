@@ -537,6 +537,24 @@ texture every call. For per-frame refresh of the same name + size,
 seed once with `image_load_pixels` and refresh in-place via
 `image_update_pixels` (below).
 
+#### image_load_bytes
+
+```odin
+image_load_bytes(r: ^Renderer, name: string, data: []u8) -> bool
+```
+
+Like `image_load_pixels`, for an encoded image held in memory: a PNG or
+JPEG from a database, a download, an `#load`. It decodes `data` and
+registers the result under `name`; `data` is not kept. Call it once
+(from `view`, with `ctx.renderer`), not every frame.
+
+```odin
+if !s.photo_loaded && skald.image_load_bytes(ctx.renderer, "app://photo/1", s.photo_bytes) {
+    skald.send(ctx, Photo_Loaded{})
+}
+skald.image(ctx, "app://photo/1", width = 200, height = 200)
+```
+
 #### image_update_pixels
 
 ```odin
@@ -746,13 +764,26 @@ from `text` / `row` / `col` — e.g. `col(gauge(…), text("53%"))`.
 ```odin
 button(ctx, label: string, on_click: Msg,
        bg = {}, fg = {}, radius = 0, padding = {0, 0},
-       font_size = 0, width = 0, text_align = .Center)
+       font_size = 0, width = 0, text_align = .Center,
+       overflow = .Visible, disabled = false,
+       image = "", image_size = 0)
 ```
 
 Clickable rectangle. `on_click` is the Msg value (not a proc) that
-Skald enqueues when the button is clicked. `bg` and `fg` fall back to
-theme neutrals — pass `th.color.primary` / `th.color.on_primary` for
-a call-to-action.
+Skald enqueues when the button is clicked. `bg` and `fg` default to
+`th.color.primary` / `th.color.on_primary`; pass `th.color.surface` /
+`th.color.fg` for a quieter button.
+
+`image` puts a picture before the label: a file path, or a name
+registered with `image_load_pixels` / `image_load_bytes`. An empty
+label gives a picture-only button. The picture is fitted, unstretched,
+in a square of `image_size` (default: a little over the text height)
+and the button grows to hold it.
+
+```odin
+skald.button(ctx, "Open", Open_Clicked{}, image = "assets/folder.png")
+skald.button(ctx, "", Open_Clicked{}, image = "app://thumb/42", image_size = 64)
+```
 
 ### link
 
